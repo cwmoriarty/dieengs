@@ -1,0 +1,18 @@
+id: switchbot_bot
+name: SwitchBot Bot
+vendor: SwitchBot
+model: WoHand (Unencrypted Mode)
+description: Controls a SwitchBot Bot (press/on/off) without password mode enabled.
+notes: Turn off password mode in the SwitchBot app, or implement a Tier 3 plugin for encrypted challenge/response.
+characteristic_uuid: "cba20002-224d-11e6-9fb8-0002a5d5c51b"
+response: false
+commands:
+  press:
+    description: Momentary press action
+    payload_hex: "570100"
+  on:
+    description: Switch mode turn ON
+    payload_hex: "570101"
+  off:
+    description: Switch mode turn OFF
+    payload_hex: "570102"

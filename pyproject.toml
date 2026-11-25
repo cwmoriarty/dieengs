@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dieengs"
+version = "0.1.0"
+description = "Lightweight, community-extensible two-way BLE to Wi-Fi/HTTP/MQTT bridge"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "bleak>=0.22.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "pydantic>=2.9.0",
+    "pyyaml>=6.0.2",
+    "aiomqtt>=2.3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "httpx>=0.27.0",
+]
+
+[project.scripts]
+dieengs = "cli:main"
+
+[tool.setuptools]
+py-modules = ["app", "cli", "config"]
+packages = ["api", "core", "drivers", "drivers.plugins", "mqtt"]
+
+[tool.setuptools.package-data]
+drivers = ["yaml/*.yaml", "schema.json"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]

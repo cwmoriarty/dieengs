@@ -1,0 +1,12 @@
+.git/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+tests/
+.github/
+.DS_Store
+README.md
+docker-compose.yml

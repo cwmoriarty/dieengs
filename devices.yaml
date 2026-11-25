@@ -1,0 +1,3 @@
+# Default device registry (no devices pre-configured).
+# Add your devices below or mount your own devices.yaml into /app/devices.yaml.
+devices: {}

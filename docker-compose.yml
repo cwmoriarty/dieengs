@@ -1,0 +1,26 @@
+services:
+  dieengs:
+    build: .
+    container_name: dieengs
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    volumes:
+      - /run/dbus:/run/dbus:ro
+      - ./devices.yaml:/app/devices.yaml:ro
+      # Optional: mount custom YAML profiles without rebuilding the image
+      # - ./custom_drivers:/config/drivers:ro
+    environment:
+      DIEENGS_PORT: "8000"
+      # Optional HTTP Bearer auth:
+      # DIEENGS_API_KEY: "change-me-to-a-long-random-token"
+      # Optional extra YAML/plugin directory:
+      # DIEENGS_EXTRA_DRIVERS_DIR: "/config/drivers"
+      # Optional MQTT bridge:
+      # DIEENGS_MQTT_HOST: "192.168.1.10"
+      # DIEENGS_MQTT_PORT: "1883"
+      # DIEENGS_MQTT_USERNAME: "mqtt"
+      # DIEENGS_MQTT_PASSWORD: "secret"
+      # DIEENGS_MQTT_PREFIX: "dieengs"

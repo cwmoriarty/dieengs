@@ -1,0 +1,42 @@
+id: elk_bledom_led
+name: ELK-BLEDOM LED Strip
+vendor: Generic
+model: ELK-BLEDOM / LotusLamp
+description: Common unencrypted BLE RGB LED controller found on generic LED strips.
+characteristic_uuid: "0000fff3-0000-1000-8000-00805f9b34fb"
+response: false
+commands:
+  on:
+    description: Power LED strip ON
+    payload_hex: "7e0004f00001ff00ef"
+  off:
+    description: Power LED strip OFF
+    payload_hex: "7e0004000000ff00ef"
+  brightness:
+    description: Set brightness percentage (0-100)
+    template_hex: "7e0001{brightness:02x}00000000ef"
+    params:
+      brightness:
+        type: int
+        description: Brightness level from 0 to 100
+        min: 0
+        max: 100
+  color:
+    description: Set solid RGB color
+    template_hex: "7e000503{r:02x}{g:02x}{b:02x}00ef"
+    params:
+      r:
+        type: int
+        description: Red channel (0-255)
+        min: 0
+        max: 255
+      g:
+        type: int
+        description: Green channel (0-255)
+        min: 0
+        max: 255
+      b:
+        type: int
+        description: Blue channel (0-255)
+        min: 0
+        max: 255

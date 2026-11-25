@@ -1,0 +1,290 @@
+{
+  "$defs": {
+    "YamlCommandSpec": {
+      "description": "Single command inside a Tier 2 YAML profile.",
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "payload_hex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Payload Hex"
+        },
+        "template_hex": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Template Hex"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/YamlParamSpec"
+          },
+          "title": "Params",
+          "type": "object"
+        },
+        "characteristic_uuid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Characteristic Uuid"
+        },
+        "response": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Response"
+        },
+        "delay_after": {
+          "default": 0.0,
+          "title": "Delay After",
+          "type": "number"
+        }
+      },
+      "title": "YamlCommandSpec",
+      "type": "object"
+    },
+    "YamlParamSpec": {
+      "description": "Declarative parameter definition for Tier 2 templated hex commands.",
+      "properties": {
+        "type": {
+          "enum": [
+            "int",
+            "float",
+            "bool",
+            "enum",
+            "hex"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "required": {
+          "default": true,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "default": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max"
+        },
+        "scale_to": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scale To"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Values"
+        },
+        "min_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Bytes"
+        },
+        "max_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Bytes"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "YamlParamSpec",
+      "type": "object"
+    }
+  },
+  "description": "Top-level schema for community-contributed Tier 2 YAML profiles.",
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "vendor": {
+      "default": "Generic",
+      "title": "Vendor",
+      "type": "string"
+    },
+    "model": {
+      "default": "Unknown",
+      "title": "Model",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "notes": {
+      "default": "",
+      "title": "Notes",
+      "type": "string"
+    },
+    "characteristic_uuid": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Characteristic Uuid"
+    },
+    "response": {
+      "default": false,
+      "title": "Response",
+      "type": "boolean"
+    },
+    "connect_timeout": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Connect Timeout"
+    },
+    "retries": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Retries"
+    },
+    "commands": {
+      "additionalProperties": {
+        "$ref": "#/$defs/YamlCommandSpec"
+      },
+      "minProperties": 1,
+      "title": "Commands",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "commands"
+  ],
+  "title": "DieEngs Tier 2 YAML BLE Driver Profile",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

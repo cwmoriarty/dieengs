@@ -1,0 +1,26 @@
+id: switchbot_curtain
+name: SwitchBot Curtain
+vendor: SwitchBot
+model: WoCurtain (Unencrypted Mode)
+description: Controls a SwitchBot Curtain motor over BLE GATT (open, close, pause, or target position).
+characteristic_uuid: "cba20002-224d-11e6-9fb8-0002a5d5c51b"
+response: false
+commands:
+  open:
+    description: Fully open the curtain (0% closed)
+    payload_hex: "570f450105ff00"
+  close:
+    description: Fully close the curtain (100% closed)
+    payload_hex: "570f450105ff64"
+  pause:
+    description: Stop curtain movement immediately
+    payload_hex: "570f450100ff"
+  position:
+    description: Move curtain to percentage position (0 = open, 100 = closed)
+    template_hex: "570f450105ff{position:02x}"
+    params:
+      position:
+        type: int
+        description: Target closed percentage (0-100)
+        min: 0
+        max: 100

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from bleak.exc import BleakDeviceNotFoundError, BleakError
 
-from core.ble_manager import BLEManager, BLETimeoutError, BLEWriteError, GattWriteStep
+from core.ble_manager import BLEManager, BLETimeoutError, BLEWriteError, BleExecutionResult, GattWriteStep
 
 
 def _make_mock_client(
@@ -217,3 +217,34 @@ async def test_scan_pauses_before_active_gatt_write_begins() -> None:
     stop_idx = events.index("scan:stop")
     connect_idx = events.index("connect:AA:BB:CC:DD:EE:FF")
     assert stop_idx < connect_idx
+
+
+@pytest.mark.asyncio
+async def test_custom_session_runs_serialized_and_disconnects() -> None:
+    events: list[str] = []
+    mock_client_cls, _ = _make_mock_client(events=events, delay=0.005)
+
+    async def handshake(client: object) -> BleExecutionResult:
+        await client.write_gatt_char("0000fff3-0000-1000-8000-00805f9b34fb", b"\xaa\xbb", response=False)
+        return BleExecutionResult(
+            mac="AA:BB:CC:DD:EE:FF",
+            steps_executed=1,
+            attempts=1,
+            duration_ms=1.0,
+            payloads_hex=["aabb"],
+        )
+
+    with patch("bleak.BleakClient", mock_client_cls):
+        manager = BLEManager(retries=0)
+        await manager.start()
+        try:
+            res = await manager.run_custom_session("AA:BB:CC:DD:EE:FF", handshake)
+        finally:
+            await manager.stop()
+
+    assert res.payloads_hex == ["aabb"]
+    assert events == [
+        "connect:AA:BB:CC:DD:EE:FF",
+        "write:AA:BB:CC:DD:EE:FF:aabb",
+        "disconnect:AA:BB:CC:DD:EE:FF",
+    ]

@@ -7,6 +7,7 @@ import ssl
 from typing import Any
 
 from config import Settings
+from core.ble_manager import BleExecutionOptions
 from core.dispatcher import CommandDispatcher
 
 try:
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class MQTTBridge:
-    """Async MQTT subscriber/publisher forwarding commands to CommandDispatcher."""
+    """Async MQTT subscriber and publisher forwarding commands to CommandDispatcher."""
 
     def __init__(self, settings: Settings, dispatcher: CommandDispatcher) -> None:
         self.settings = settings
@@ -53,8 +54,8 @@ class MQTTBridge:
         self._connected = False
 
     async def _run_loop(self) -> None:
-        assert aiomqtt is not None
-        assert self.settings.mqtt_host is not None
+        if aiomqtt is None or not self.settings.mqtt_host:
+            return
         backoff = 1.0
 
         while not self._stop_event.is_set():
@@ -117,11 +118,21 @@ class MQTTBridge:
             except Exception as exc:
                 self._connected = False
                 logger.warning("MQTT connection error (%s); reconnecting in %.1fs", exc, backoff)
-                try:
-                    await asyncio.wait_for(self._stop_event.wait(), timeout=backoff)
-                except TimeoutError:
-                    pass
+                await self._wait_backoff(backoff)
                 backoff = min(backoff * 2, 30.0)
+
+    async def _wait_backoff(self, seconds: float) -> None:
+        stop_task = asyncio.create_task(self._stop_event.wait())
+        sleep_task = asyncio.create_task(asyncio.sleep(seconds))
+        done, pending = await asyncio.wait(
+            {stop_task, sleep_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        for task in done:
+            task.result()
 
     async def handle_message(
         self,
@@ -129,8 +140,7 @@ class MQTTBridge:
         payload: bytes,
     ) -> tuple[str | None, dict[str, Any]]:
         """Process one incoming MQTT command message and return (result_topic, body)."""
-        raw_topic = f"{self.prefix}/raw/set"
-        if topic == raw_topic:
+        if topic == f"{self.prefix}/raw/set":
             return await self._handle_raw_message(payload)
 
         prefix_with_slash = f"{self.prefix}/"
@@ -149,14 +159,17 @@ class MQTTBridge:
             data = json.loads(payload.decode("utf-8"))
             if not isinstance(data, dict):
                 raise ValueError("MQTT raw payload must be a JSON object.")
+            options = BleExecutionOptions(
+                adapter=data.get("adapter"),
+                connect_timeout=data.get("connect_timeout"),
+                retries=data.get("retries"),
+            )
             result = await self.dispatcher.execute_raw(
                 mac=str(data["mac"]),
                 characteristic_uuid=str(data["characteristic_uuid"]),
                 payload_hex=str(data["payload_hex"]),
                 response=bool(data.get("response", False)),
-                adapter=data.get("adapter"),
-                connect_timeout=data.get("connect_timeout"),
-                retries=data.get("retries"),
+                options=options,
             )
             return result_topic, {
                 "status": "ok",

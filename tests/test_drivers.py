@@ -8,6 +8,7 @@ import pytest
 from core.registry import DeviceRegistry
 from drivers.base import DriverLoadError, InvalidCommandParamsError, UnknownCommandError, UnknownDriverError
 from drivers.loader import load_driver_registry, load_yaml_driver
+from drivers.plugins.govee_led_stub import GoveeLedStubPlugin
 from drivers.schema import YamlDriverProfile, export_json_schema
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -59,6 +60,10 @@ def test_govee_tier3_plugin_xor_checksum() -> None:
         plugins_dir=REPO_ROOT / "drivers" / "plugins",
     )
     govee = registry.get("govee_led_stub")
+    assert isinstance(govee, GoveeLedStubPlugin)
+    meta = govee.metadata()
+    assert meta.tier == "plugin"
+    assert {"on", "off", "brightness", "color"} <= set(meta.commands.keys())
 
     for cmd, params in [
         ("on", None),
@@ -73,6 +78,8 @@ def test_govee_tier3_plugin_xor_checksum() -> None:
             xor ^= byte
         assert step.payload[19] == xor
 
+    with pytest.raises(InvalidCommandParamsError):
+        govee.build_steps("brightness", {"brightness": 999})
     with pytest.raises(UnknownCommandError):
         govee.build_steps("blink")
 

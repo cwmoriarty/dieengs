@@ -4,6 +4,7 @@ from typing import Any
 
 from core.ble_manager import (
     BLEManager,
+    BleExecutionOptions,
     BleExecutionResult,
     normalize_mac,
     normalize_uuid,
@@ -14,7 +15,7 @@ from drivers.loader import DriverRegistry
 
 
 class CommandDispatcher:
-    """Unified execution layer shared across HTTP API, MQTT bridge, and CLI."""
+    """Shared execution path for HTTP, MQTT, and CLI commands."""
 
     def __init__(
         self,
@@ -34,11 +35,9 @@ class CommandDispatcher:
         characteristic_uuid: str,
         payload_hex: str,
         response: bool = False,
-        adapter: str | None = None,
-        connect_timeout: float | None = None,
-        retries: int | None = None,
+        options: BleExecutionOptions | None = None,
     ) -> BleExecutionResult:
-        """Validate and execute a Tier 1 raw GATT write."""
+        """Validate and send a Tier 1 raw GATT write."""
         normalized_mac = normalize_mac(mac)
         normalized_uuid = normalize_uuid(characteristic_uuid)
         payload = parse_hex_payload(payload_hex)
@@ -47,9 +46,7 @@ class CommandDispatcher:
             normalized_uuid,
             payload,
             response=response,
-            adapter=adapter,
-            connect_timeout=connect_timeout,
-            retries=retries,
+            options=options,
         )
 
     async def execute_device_command(
@@ -64,13 +61,16 @@ class CommandDispatcher:
         if params:
             merged_params.update(params)
 
+        options = BleExecutionOptions(
+            adapter=resolved.entry.adapter,
+            connect_timeout=resolved.entry.connect_timeout,
+            retries=resolved.entry.retries,
+        )
         result = await resolved.driver.execute(
             self.ble_manager,
             resolved.entry.mac,
             command,
             merged_params or None,
-            adapter=resolved.entry.adapter,
-            connect_timeout=resolved.entry.connect_timeout,
-            retries=resolved.entry.retries,
+            options=options,
         )
         return resolved, result

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from api.auth import require_api_key
-from core.ble_manager import BLEError, BLETimeoutError
+from core.ble_manager import BLEError, BLETimeoutError, BleExecutionOptions
 from core.registry import UnknownDeviceError
 from drivers.base import InvalidCommandParamsError, UnknownCommandError, UnknownDriverError
 
@@ -138,15 +138,18 @@ async def scan_ble(
 @router.post("/raw", response_model=CommandResponse, dependencies=[Depends(require_api_key)])
 async def raw_write(body: RawWriteRequest, request: Request) -> CommandResponse:
     dispatcher = request.app.state.dispatcher
+    options = BleExecutionOptions(
+        adapter=body.adapter,
+        connect_timeout=body.connect_timeout,
+        retries=body.retries,
+    )
     try:
         result = await dispatcher.execute_raw(
             mac=body.mac,
             characteristic_uuid=body.characteristic_uuid,
             payload_hex=body.payload_hex,
             response=body.response,
-            adapter=body.adapter,
-            connect_timeout=body.connect_timeout,
-            retries=body.retries,
+            options=options,
         )
     except Exception as exc:
         raise _map_execution_error(exc) from exc

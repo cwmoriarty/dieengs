@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 _MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$")
 _SHORT_UUID_RE = re.compile(r"^[0-9A-Fa-f]{4}([0-9A-Fa-f]{4})?$")
 _BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
+_MS_PER_SECOND = 1000
 
 
 class BLEError(Exception):
@@ -37,7 +38,7 @@ class BLEWriteError(BLEError):
 
 
 def normalize_mac(address: str) -> str:
-    """Validate and normalize a BLE MAC address (or CoreBluetooth UUID)."""
+    """Validate and normalize a BLE MAC address or CoreBluetooth UUID."""
     cleaned = address.strip()
     if _MAC_RE.match(cleaned):
         return cleaned.replace("-", ":").upper()
@@ -45,7 +46,7 @@ def normalize_mac(address: str) -> str:
         parsed = uuid.UUID(cleaned)
     except ValueError as exc:
         raise ValueError(
-            f"Invalid BLE address '{address}'. Expected AA:BB:CC:DD:EE:FF or UUID."
+            f"Invalid BLE address '{address}'. Use AA:BB:CC:DD:EE:FF or a UUID."
         ) from exc
     return str(parsed).upper()
 
@@ -54,8 +55,7 @@ def normalize_uuid(raw_uuid: str) -> str:
     """Validate and normalize a 16-bit, 32-bit, or 128-bit BLE GATT UUID."""
     cleaned = raw_uuid.strip()
     if _SHORT_UUID_RE.match(cleaned):
-        padded = cleaned.lower().zfill(8)
-        return f"{padded}{_BT_BASE_UUID_SUFFIX}"
+        return f"{cleaned.lower().zfill(8)}{_BT_BASE_UUID_SUFFIX}"
     try:
         return str(uuid.UUID(cleaned))
     except ValueError as exc:
@@ -76,8 +76,17 @@ def parse_hex_payload(payload_hex: str) -> bytes:
 
 
 @dataclass(frozen=True)
+class BleExecutionOptions:
+    """Optional per-command overrides for BLE transport behavior."""
+
+    adapter: str | None = None
+    connect_timeout: float | None = None
+    retries: int | None = None
+
+
+@dataclass(frozen=True)
 class GattWriteStep:
-    """Single GATT write step executed within a serialized BLE connection."""
+    """Single GATT write step inside one serialized BLE connection."""
 
     characteristic_uuid: str
     payload: bytes
@@ -97,7 +106,7 @@ class GattWriteStep:
 
 @dataclass(frozen=True)
 class BleExecutionResult:
-    """Outcome metadata from a BLE command execution."""
+    """Metadata returned after a BLE command completes."""
 
     mac: str
     steps_executed: int
@@ -108,7 +117,7 @@ class BleExecutionResult:
 
 @dataclass(frozen=True)
 class DiscoveredDevice:
-    """Discovered nearby BLE peripheral returned by scanning."""
+    """Nearby BLE peripheral found during a scan."""
 
     mac: str
     name: str | None
@@ -119,7 +128,7 @@ class DiscoveredDevice:
 
 @dataclass(frozen=True)
 class BleScanResult:
-    """Result returned by a BLE scan operation."""
+    """Devices and timing from a BLE scan."""
 
     devices: list[DiscoveredDevice]
     duration_ms: float
@@ -134,14 +143,64 @@ class _QueuedTask:
     kind: str = field(default="write", compare=False)
 
 
-class BLEManager:
-    """Serializes all BLE connections, writes, and scans through one asyncio.Queue.
+def _record_device(
+    discovered: dict[str, DiscoveredDevice],
+    device: Any,
+    adv_data: Any,
+) -> None:
+    address = getattr(device, "address", None)
+    if not address:
+        return
+    normalized = address.upper()
+    rssi = getattr(adv_data, "rssi", None)
+    if rssi is None:
+        rssi = getattr(device, "rssi", None)
+    local_name = getattr(adv_data, "local_name", None) or getattr(device, "name", None)
+    service_uuids = list(getattr(adv_data, "service_uuids", []) or [])
+    mfg_raw = getattr(adv_data, "manufacturer_data", None) or {}
+    discovered[normalized] = DiscoveredDevice(
+        mac=normalized,
+        name=local_name,
+        rssi=rssi,
+        service_uuids=service_uuids,
+        manufacturer_ids=sorted(int(k) for k in mfg_raw.keys()),
+    )
 
-    Linux BlueZ rejects concurrent GATT/scan operations with
-    ``org.bluez.Error.InProgress``. Every active BLE operation runs through a
-    single worker consuming from an ``asyncio.PriorityQueue`` where writes have
-    priority 0 and scans have priority 1. If a write arrives while a scan is
-    active, the scan is immediately paused before the GATT write begins.
+
+def _collect_fallback_devices(scanner: Any, discovered: dict[str, DiscoveredDevice]) -> None:
+    fallback_map = getattr(scanner, "discovered_devices_and_advertisement_data", None)
+    if not isinstance(fallback_map, dict):
+        return
+    for entry in fallback_map.values():
+        if isinstance(entry, tuple) and len(entry) == 2:
+            _record_device(discovered, entry[0], entry[1])
+
+
+def _map_ble_error(
+    exc: Exception,
+    mac: str,
+    timeout_s: float,
+    *,
+    connected: bool,
+) -> BLEError:
+    if isinstance(exc, BLEError):
+        return exc
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return BLETimeoutError(f"BLE operation timed out for {mac} after {timeout_s:.1f}s")
+    if isinstance(exc, BleakDeviceNotFoundError):
+        return BLETimeoutError(f"BLE device {mac} not found or out of range: {exc}")
+    if connected:
+        return BLEWriteError(f"BLE GATT write failed for {mac}: {exc}")
+    return BLEConnectionError(f"BLE connection failed for {mac}: {exc}")
+
+
+class BLEManager:
+    """Serializes all BLE connections, writes, and scans through one queue.
+
+    Linux BlueZ rejects overlapping GATT and scan operations with
+    ``org.bluez.Error.InProgress``. Writes run at priority 0 and scans run at
+    priority 1. When a write arrives during a scan, the scan stops before the
+    GATT connection starts.
     """
 
     def __init__(
@@ -172,7 +231,6 @@ class BLEManager:
         self._pause_scan_event = asyncio.Event()
         self._is_scanning = False
         self._scan_pause_count = 0
-        self._external_scan_active = False
 
     @property
     def queue_depth(self) -> int:
@@ -180,21 +238,21 @@ class BLEManager:
 
     @property
     def is_scanning(self) -> bool:
-        return self._is_scanning or self._external_scan_active
+        return self._is_scanning
 
     @property
     def scan_pause_count(self) -> int:
         return self._scan_pause_count
 
     async def start(self) -> None:
-        """Start the single BLE command worker if not already running."""
+        """Start the BLE command worker if it is not running."""
         if self._worker_task is not None and not self._worker_task.done():
             return
         self._pause_scan_event.clear()
         self._worker_task = asyncio.create_task(self._worker_loop(), name="dieengs-ble-worker")
 
     async def stop(self) -> None:
-        """Drain/cancel the BLE worker cleanly on shutdown."""
+        """Stop the BLE worker and cancel any queued futures."""
         if self._worker_task is None:
             return
         self._pause_scan_event.set()
@@ -219,9 +277,7 @@ class BLEManager:
         payload: bytes,
         *,
         response: bool = False,
-        adapter: str | None = None,
-        connect_timeout: float | None = None,
-        retries: int | None = None,
+        options: BleExecutionOptions | None = None,
     ) -> BleExecutionResult:
         """Queue and execute a single raw GATT write."""
         step = GattWriteStep(
@@ -229,110 +285,55 @@ class BLEManager:
             payload=payload,
             response=response,
         )
-        return await self.execute_steps(
-            mac,
-            [step],
-            adapter=adapter,
-            connect_timeout=connect_timeout,
-            retries=retries,
-        )
+        return await self.execute_steps(mac, [step], options=options)
 
     async def execute_steps(
         self,
         mac: str,
         steps: list[GattWriteStep],
         *,
-        adapter: str | None = None,
-        connect_timeout: float | None = None,
-        retries: int | None = None,
+        options: BleExecutionOptions | None = None,
     ) -> BleExecutionResult:
         """Queue and execute one or more GATT steps over a single BLE connection."""
         if not steps:
             raise ValueError("At least one GATT write step is required.")
         normalized_mac = normalize_mac(mac)
 
-        async def _run() -> BleExecutionResult:
-            return await self._run_with_retries(
-                normalized_mac,
-                steps,
-                adapter=adapter or self.adapter,
-                connect_timeout=connect_timeout or self.connect_timeout,
-                retries=self.retries if retries is None else max(0, retries),
+        async def _session(client: Any, attempt: int, started: float) -> BleExecutionResult:
+            await self._write_steps(client, normalized_mac, steps)
+            duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
+            return BleExecutionResult(
+                mac=normalized_mac,
+                steps_executed=len(steps),
+                attempts=attempt,
+                duration_ms=duration_ms,
+                payloads_hex=[s.payload_hex for s in steps],
             )
 
-        return await self._enqueue(priority=0, kind="write", runner=_run)
+        return await self._enqueue(
+            priority=0,
+            kind="write",
+            runner=lambda: self._execute_with_retries(normalized_mac, _session, options),
+        )
 
     async def run_custom_session(
         self,
         mac: str,
         session_fn: Callable[[Any], Awaitable[BleExecutionResult]],
         *,
-        adapter: str | None = None,
-        connect_timeout: float | None = None,
-        retries: int | None = None,
+        options: BleExecutionOptions | None = None,
     ) -> BleExecutionResult:
         """Queue a custom BleakClient session for Tier 3 handshake plugins."""
         normalized_mac = normalize_mac(mac)
-        effective_timeout = connect_timeout or self.connect_timeout
-        effective_adapter = adapter or self.adapter
-        max_retries = self.retries if retries is None else max(0, retries)
 
-        async def _run() -> BleExecutionResult:
-            last_error: BLEError | None = None
-            for attempt in range(1, max_retries + 2):
-                client = self._build_client(
-                    normalized_mac,
-                    timeout=effective_timeout,
-                    adapter=effective_adapter,
-                )
-                try:
-                    await asyncio.wait_for(client.connect(), timeout=effective_timeout)
-                    return await session_fn(client)
-                except BLEError as exc:
-                    last_error = exc
-                except (TimeoutError, asyncio.TimeoutError) as exc:
-                    last_error = BLETimeoutError(
-                        f"BLE operation timed out for {normalized_mac} after {effective_timeout:.1f}s"
-                    )
-                    logger.warning(
-                        "BLE timeout for %s (attempt %d/%d): %s",
-                        normalized_mac,
-                        attempt,
-                        max_retries + 1,
-                        exc,
-                    )
-                except BleakDeviceNotFoundError as exc:
-                    last_error = BLETimeoutError(
-                        f"BLE device {normalized_mac} not found or out of range: {exc}"
-                    )
-                    logger.warning(
-                        "BLE device %s not found (attempt %d/%d): %s",
-                        normalized_mac,
-                        attempt,
-                        max_retries + 1,
-                        exc,
-                    )
-                except BleakError as exc:
-                    last_error = BLEConnectionError(
-                        f"BLE error talking to {normalized_mac}: {exc}"
-                    )
-                    logger.warning(
-                        "BLE error for %s (attempt %d/%d): %s",
-                        normalized_mac,
-                        attempt,
-                        max_retries + 1,
-                        exc,
-                    )
-                finally:
-                    await self._safe_disconnect(client, normalized_mac)
+        async def _session(client: Any, _attempt: int, _started: float) -> BleExecutionResult:
+            return await session_fn(client)
 
-                if attempt <= max_retries and self.retry_backoff > 0:
-                    await asyncio.sleep(self.retry_backoff * (2 ** (attempt - 1)))
-
-            assert last_error is not None
-            raise last_error
-
-        return await self._enqueue(priority=0, kind="write", runner=_run)
+        return await self._enqueue(
+            priority=0,
+            kind="write",
+            runner=lambda: self._execute_with_retries(normalized_mac, _session, options),
+        )
 
     async def scan(
         self,
@@ -365,7 +366,7 @@ class BLEManager:
             key=lambda d: d.rssi if d.rssi is not None else -999,
             reverse=True,
         )
-        duration_ms = round((time.perf_counter() - started) * 1000, 2)
+        duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
         return BleScanResult(devices=devices, duration_ms=duration_ms)
 
     async def _enqueue(
@@ -401,9 +402,6 @@ class BLEManager:
             try:
                 if item.future.cancelled():
                     continue
-                if item.kind == "write" and self._external_scan_active:
-                    self._scan_pause_count += 1
-                    self._external_scan_active = False
                 result = await item.runner()
                 if not item.future.done():
                     item.future.set_result(result)
@@ -417,86 +415,73 @@ class BLEManager:
                         self._pause_scan_event.clear()
                 self._queue.task_done()
 
-    async def _run_with_retries(
+    async def _execute_with_retries(
         self,
         mac: str,
-        steps: list[GattWriteStep],
-        *,
-        adapter: str | None,
-        connect_timeout: float,
-        retries: int,
+        session_fn: Callable[[Any, int, float], Awaitable[BleExecutionResult]],
+        options: BleExecutionOptions | None,
     ) -> BleExecutionResult:
-        started = time.perf_counter()
-        last_error: BLEError | None = None
+        opts = options or BleExecutionOptions()
+        effective_adapter = opts.adapter or self.adapter
+        effective_timeout = opts.connect_timeout or self.connect_timeout
+        max_retries = self.retries if opts.retries is None else max(0, opts.retries)
 
-        for attempt in range(1, retries + 2):
-            client = self._build_client(mac, timeout=connect_timeout, adapter=adapter)
+        started = time.perf_counter()
+        last_error: BLEError = BLEConnectionError(f"BLE operation failed for {mac}")
+
+        for attempt in range(1, max_retries + 2):
+            client = self._build_client(mac, timeout=effective_timeout, adapter=effective_adapter)
             connected = False
             try:
-                await asyncio.wait_for(client.connect(), timeout=connect_timeout)
+                await asyncio.wait_for(client.connect(), timeout=effective_timeout)
                 connected = True
-                for step in steps:
-                    if step.delay_before > 0:
-                        await asyncio.sleep(step.delay_before)
-                    try:
-                        await asyncio.wait_for(
-                            client.write_gatt_char(
-                                step.characteristic_uuid,
-                                step.payload,
-                                response=step.response,
-                            ),
-                            timeout=self.write_timeout,
-                        )
-                    except (TimeoutError, asyncio.TimeoutError) as exc:
-                        raise BLETimeoutError(
-                            f"GATT write to {mac} ({step.characteristic_uuid}) timed out "
-                            f"after {self.write_timeout:.1f}s"
-                        ) from exc
-                    except BleakError as exc:
-                        raise BLEWriteError(
-                            f"GATT write to {mac} ({step.characteristic_uuid}) failed: {exc}"
-                        ) from exc
-                    if step.delay_after > 0:
-                        await asyncio.sleep(step.delay_after)
-
-                duration_ms = round((time.perf_counter() - started) * 1000, 2)
-                return BleExecutionResult(
-                    mac=mac,
-                    steps_executed=len(steps),
-                    attempts=attempt,
-                    duration_ms=duration_ms,
-                    payloads_hex=[s.payload_hex for s in steps],
+                return await session_fn(client, attempt, started)
+            except (BLEError, TimeoutError, asyncio.TimeoutError, BleakError) as exc:
+                last_error = _map_ble_error(exc, mac, effective_timeout, connected=connected)
+                logger.warning(
+                    "BLE error for %s (attempt %d/%d): %s",
+                    mac,
+                    attempt,
+                    max_retries + 1,
+                    last_error,
                 )
-            except BLETimeoutError as exc:
-                last_error = exc
-            except BLEWriteError as exc:
-                last_error = exc
-            except (TimeoutError, asyncio.TimeoutError) as exc:
-                last_error = BLETimeoutError(
-                    f"BLE connection to {mac} timed out after {connect_timeout:.1f}s"
-                )
-                logger.warning("BLE connect timeout for %s (attempt %d/%d): %s", mac, attempt, retries + 1, exc)
-            except BleakDeviceNotFoundError as exc:
-                last_error = BLETimeoutError(
-                    f"BLE device {mac} not found or out of range: {exc}"
-                )
-                logger.warning("BLE device %s not found (attempt %d/%d)", mac, attempt, retries + 1)
-            except BleakError as exc:
-                if connected:
-                    last_error = BLEWriteError(f"BLE GATT failure for {mac}: {exc}")
-                else:
-                    last_error = BLEConnectionError(f"BLE connection failed for {mac}: {exc}")
-                logger.warning("BLE failure for %s (attempt %d/%d): %s", mac, attempt, retries + 1, exc)
             finally:
                 await self._safe_disconnect(client, mac)
 
-            if attempt <= retries and self.retry_backoff > 0:
-                delay = self.retry_backoff * (2 ** (attempt - 1))
-                logger.debug("Retrying BLE operation for %s in %.2fs", mac, delay)
-                await asyncio.sleep(delay)
+            if attempt <= max_retries and self.retry_backoff > 0:
+                await asyncio.sleep(self.retry_backoff * (2 ** (attempt - 1)))
 
-        assert last_error is not None
         raise last_error
+
+    async def _write_steps(
+        self,
+        client: Any,
+        mac: str,
+        steps: list[GattWriteStep],
+    ) -> None:
+        for step in steps:
+            if step.delay_before > 0:
+                await asyncio.sleep(step.delay_before)
+            try:
+                await asyncio.wait_for(
+                    client.write_gatt_char(
+                        step.characteristic_uuid,
+                        step.payload,
+                        response=step.response,
+                    ),
+                    timeout=self.write_timeout,
+                )
+            except (TimeoutError, asyncio.TimeoutError) as exc:
+                raise BLETimeoutError(
+                    f"GATT write to {mac} ({step.characteristic_uuid}) timed out "
+                    f"after {self.write_timeout:.1f}s"
+                ) from exc
+            except BleakError as exc:
+                raise BLEWriteError(
+                    f"GATT write to {mac} ({step.characteristic_uuid}) failed: {exc}"
+                ) from exc
+            if step.delay_after > 0:
+                await asyncio.sleep(step.delay_after)
 
     async def _scan_slice(
         self,
@@ -504,62 +489,43 @@ class BLEManager:
         *,
         adapter: str | None,
     ) -> tuple[list[DiscoveredDevice], float, bool]:
-        discovered: dict[str, DiscoveredDevice] = {}
-
-        def _on_detect(device: Any, adv_data: Any) -> None:
-            address = getattr(device, "address", None)
-            if not address:
-                return
-            normalized = address.upper()
-            rssi = getattr(adv_data, "rssi", None)
-            if rssi is None:
-                rssi = getattr(device, "rssi", None)
-            local_name = getattr(adv_data, "local_name", None) or getattr(device, "name", None)
-            service_uuids = list(getattr(adv_data, "service_uuids", []) or [])
-            mfg_raw = getattr(adv_data, "manufacturer_data", None) or {}
-            manufacturer_ids = sorted(int(k) for k in mfg_raw.keys())
-            discovered[normalized] = DiscoveredDevice(
-                mac=normalized,
-                name=local_name,
-                rssi=rssi,
-                service_uuids=service_uuids,
-                manufacturer_ids=manufacturer_ids,
-            )
-
         if self._pending_writes > 0:
             self._scan_pause_count += 1
             return [], 0.0, True
 
-        scanner = self._build_scanner(detection_callback=_on_detect, adapter=adapter)
+        discovered: dict[str, DiscoveredDevice] = {}
+        scanner = self._build_scanner(
+            detection_callback=lambda dev, adv: _record_device(discovered, dev, adv),
+            adapter=adapter,
+        )
         self._is_scanning = True
         slice_start = time.perf_counter()
         interrupted = False
         try:
             await scanner.start()
-            try:
-                await asyncio.wait_for(self._pause_scan_event.wait(), timeout=timeout)
-                # A write arrived mid-scan; stop scanning immediately before the write runs.
-                self._scan_pause_count += 1
-                interrupted = True
-            except TimeoutError:
-                interrupted = False
+            interrupted = await self._wait_for_scan_or_pause(timeout)
         except BleakError as exc:
             raise BLEConnectionError(f"BLE scan failed: {exc}") from exc
         finally:
-            try:
-                await asyncio.wait_for(scanner.stop(), timeout=3.0)
-            except Exception:
-                logger.warning("Failed to stop BLE scanner cleanly", exc_info=True)
+            await self._stop_scanner(scanner)
             self._is_scanning = False
 
-        fallback_map = getattr(scanner, "discovered_devices_and_advertisement_data", None)
-        if isinstance(fallback_map, dict):
-            for entry in fallback_map.values():
-                if isinstance(entry, tuple) and len(entry) == 2:
-                    _on_detect(entry[0], entry[1])
+        _collect_fallback_devices(scanner, discovered)
+        return list(discovered.values()), time.perf_counter() - slice_start, interrupted
 
-        elapsed = time.perf_counter() - slice_start
-        return list(discovered.values()), elapsed, interrupted
+    async def _wait_for_scan_or_pause(self, timeout: float) -> bool:
+        try:
+            await asyncio.wait_for(self._pause_scan_event.wait(), timeout=timeout)
+        except TimeoutError:
+            return False
+        self._scan_pause_count += 1
+        return True
+
+    async def _stop_scanner(self, scanner: Any) -> None:
+        try:
+            await asyncio.wait_for(scanner.stop(), timeout=3.0)
+        except (BleakError, TimeoutError, OSError) as exc:
+            logger.warning("Failed to stop BLE scanner cleanly: %s", exc)
 
     def _build_client(self, mac: str, *, timeout: float, adapter: str | None) -> Any:
         if self._client_factory is not None:
@@ -590,11 +556,11 @@ class BLEManager:
         return bleak.BleakScanner(**kwargs)
 
     async def _safe_disconnect(self, client: Any, mac: str) -> None:
+        if not hasattr(client, "disconnect"):
+            return
         try:
-            is_conn = getattr(client, "is_connected", True)
-            if is_conn or hasattr(client, "disconnect"):
-                disconnect_res = client.disconnect()
-                if inspect.isawaitable(disconnect_res):
-                    await asyncio.wait_for(disconnect_res, timeout=3.0)
-        except Exception:
-            logger.debug("Disconnect cleanup error for %s", mac, exc_info=True)
+            disconnect_res = client.disconnect()
+            if inspect.isawaitable(disconnect_res):
+                await asyncio.wait_for(disconnect_res, timeout=3.0)
+        except (BleakError, TimeoutError, OSError) as exc:
+            logger.debug("Disconnect cleanup error for %s: %s", mac, exc)

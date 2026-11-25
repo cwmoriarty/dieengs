@@ -1,0 +1,23 @@
+# Copy this file to drivers/yaml/<brand>_<model>.yaml.
+# Make sure `id` matches the file name without `.yaml`.
+
+id: brand_model_name
+name: Brand Model Name
+vendor: Brand
+model: Model
+description: Short summary of what this device does.
+characteristic_uuid: "0000fff3-0000-1000-8000-00805f9b34fb"
+response: false
+commands:
+  on: "aa0101"
+  off: "aa0100"
+  # Example parameterized command:
+  # brightness:
+  #   description: Set brightness from 0 to 100
+  #   template_hex: "aa02{level:02x}"
+  #   params:
+  #     level:
+  #       type: int
+  #       min: 0
+  #       max: 100
+  #       scale_to: [0, 255]

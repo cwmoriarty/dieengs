@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from core.ble_manager import BleExecutionResult, GattWriteStep
+from core.ble_manager import BleExecutionOptions, BleExecutionResult, GattWriteStep
 from drivers.base import (
     BaseDriver,
     CommandDescriptor,
+    DriverError,
     DriverMetadata,
     InvalidCommandParamsError,
     ParamDescriptor,
@@ -74,7 +75,10 @@ class YamlDriver(BaseDriver):
             raise InvalidCommandParamsError(str(exc)) from exc
 
         characteristic_uuid = cmd_spec.characteristic_uuid or self.profile.characteristic_uuid
-        assert characteristic_uuid is not None
+        if characteristic_uuid is None:
+            raise DriverError(
+                f"Driver '{self.driver_id}' command '{command}' has no characteristic_uuid."
+            )
         response = cmd_spec.response if cmd_spec.response is not None else self.profile.response
 
         return [
@@ -93,16 +97,18 @@ class YamlDriver(BaseDriver):
         command: str,
         params: dict[str, Any] | None = None,
         *,
-        adapter: str | None = None,
-        connect_timeout: float | None = None,
-        retries: int | None = None,
+        options: BleExecutionOptions | None = None,
     ) -> BleExecutionResult:
+        opts = options or BleExecutionOptions()
+        merged_options = BleExecutionOptions(
+            adapter=opts.adapter,
+            connect_timeout=opts.connect_timeout or self.profile.connect_timeout,
+            retries=self.profile.retries if opts.retries is None else opts.retries,
+        )
         return await super().execute(
             ble_manager,
             mac,
             command,
             params,
-            adapter=adapter,
-            connect_timeout=connect_timeout or self.profile.connect_timeout,
-            retries=self.profile.retries if retries is None else retries,
+            options=merged_options,
         )

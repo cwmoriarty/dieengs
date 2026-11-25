@@ -73,7 +73,7 @@
       "type": "object"
     },
     "YamlParamSpec": {
-      "description": "Declarative parameter definition for Tier 2 templated hex commands.",
+      "description": "Parameter definition for Tier 2 templated hex commands.",
       "properties": {
         "type": {
           "enum": [
@@ -199,7 +199,7 @@
       "type": "object"
     }
   },
-  "description": "Top-level schema for community-contributed Tier 2 YAML profiles.",
+  "description": "Top-level schema for community Tier 2 YAML profiles.",
   "properties": {
     "id": {
       "title": "Id",

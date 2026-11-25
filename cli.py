@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from config import Settings
-from core.ble_manager import BLEManager
+from core.ble_manager import BLEManager, BleExecutionOptions
 from core.dispatcher import CommandDispatcher
 from core.registry import DeviceRegistry
 from drivers.loader import load_driver_registry
@@ -53,13 +53,7 @@ async def _run_scan(timeout: float, adapter: str | None) -> int:
     return 0
 
 
-async def _run_raw(
-    settings: Settings,
-    mac: str,
-    uuid: str,
-    hex_payload: str,
-    response: bool,
-) -> int:
+def _build_runtime(settings: Settings) -> tuple[BLEManager, CommandDispatcher]:
     ble = BLEManager(
         adapter=settings.ble_adapter,
         connect_timeout=settings.ble_connect_timeout,
@@ -78,6 +72,17 @@ async def _run_raw(
         driver_registry=drivers,
         device_registry=devices,
     )
+    return ble, dispatcher
+
+
+async def _run_raw(
+    settings: Settings,
+    mac: str,
+    uuid: str,
+    hex_payload: str,
+    response: bool,
+) -> int:
+    ble, dispatcher = _build_runtime(settings)
     await ble.start()
     try:
         res = await dispatcher.execute_raw(
@@ -85,6 +90,7 @@ async def _run_raw(
             characteristic_uuid=uuid,
             payload_hex=hex_payload,
             response=response,
+            options=BleExecutionOptions(adapter=settings.ble_adapter),
         )
     finally:
         await ble.stop()
@@ -110,24 +116,7 @@ async def _run_trigger(
     command: str,
     params: dict[str, Any],
 ) -> int:
-    ble = BLEManager(
-        adapter=settings.ble_adapter,
-        connect_timeout=settings.ble_connect_timeout,
-        write_timeout=settings.ble_write_timeout,
-        retries=settings.ble_retries,
-        retry_backoff=settings.ble_retry_backoff,
-    )
-    drivers = load_driver_registry(
-        yaml_dir=settings.yaml_drivers_dir,
-        plugins_dir=settings.plugins_dir,
-        extra_dir=settings.extra_drivers_dir,
-    )
-    devices = DeviceRegistry.load(settings.devices_file, drivers)
-    dispatcher = CommandDispatcher(
-        ble_manager=ble,
-        driver_registry=drivers,
-        device_registry=devices,
-    )
+    ble, dispatcher = _build_runtime(settings)
     await ble.start()
     try:
         resolved, res = await dispatcher.execute_device_command(device, command, params or None)

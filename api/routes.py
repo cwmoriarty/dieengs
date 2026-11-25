@@ -1,29 +1,42 @@
 from __future__ import annotations
 
 import json
+import secrets
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
 
-from api.auth import require_api_key
-from core.ble_manager import BLEError, BLETimeoutError, BleExecutionOptions
-from core.registry import UnknownDeviceError
+from core.ble_manager import BLEError, BLETimeoutError
+from core.registry import RawWriteRequest, UnknownDeviceError, execute_raw_write
 from drivers.base import InvalidCommandParamsError, UnknownCommandError, UnknownDriverError
 
 router = APIRouter()
+_bearer_scheme = HTTPBearer(auto_error=False)
+_HTTP_422 = getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422)
 
 
-class RawWriteRequest(BaseModel):
-    """Payload for Tier 1 raw GATT passthrough (POST /raw)."""
-
-    mac: str = Field(..., description="Target BLE device MAC address (or CoreBluetooth UUID)")
-    characteristic_uuid: str = Field(..., description="GATT characteristic UUID")
-    payload_hex: str = Field(..., description="Hex-encoded bytes to write (e.g. '570100')")
-    response: bool = Field(default=False, description="Request GATT write-with-response")
-    adapter: str | None = Field(default=None, description="Optional BlueZ adapter e.g. hci0")
-    connect_timeout: float | None = Field(default=None, gt=0, description="Optional timeout override")
-    retries: int | None = Field(default=None, ge=0, description="Optional retry count override")
+async def require_api_key(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+) -> None:
+    """Check Bearer token when DIEENGS_API_KEY is set."""
+    expected_key: str | None = getattr(request.app.state.settings, "api_key", None)
+    if not expected_key:
+        return
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Bearer token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not secrets.compare_digest(credentials.credentials, expected_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Bearer token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 class CommandResponse(BaseModel):
@@ -37,9 +50,6 @@ class CommandResponse(BaseModel):
     steps_executed: int
     attempts: int
     duration_ms: float
-
-
-_HTTP_422 = getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422)
 
 
 async def _parse_optional_params(request: Request) -> dict[str, Any] | None:
@@ -80,17 +90,15 @@ def _map_execution_error(exc: Exception) -> HTTPException:
 @router.get("/health")
 async def health(request: Request) -> dict[str, Any]:
     ble_manager = request.app.state.ble_manager
-    driver_registry = request.app.state.driver_registry
-    device_registry = request.app.state.device_registry
     mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
     return {
         "status": "ok",
         "queue_depth": ble_manager.queue_depth,
         "scanning": ble_manager.is_scanning,
-        "mqtt_enabled": bool(mqtt_bridge is not None),
+        "mqtt_enabled": mqtt_bridge is not None,
         "mqtt_connected": bool(mqtt_bridge.connected) if mqtt_bridge is not None else False,
-        "drivers_loaded": len(driver_registry),
-        "devices_loaded": len(device_registry),
+        "drivers_loaded": len(request.app.state.driver_registry),
+        "devices_loaded": len(request.app.state.device_registry),
     }
 
 
@@ -103,9 +111,7 @@ async def list_drivers(request: Request) -> dict[str, Any]:
 @router.get("/devices", dependencies=[Depends(require_api_key)])
 async def list_devices(request: Request) -> dict[str, Any]:
     devices = request.app.state.device_registry.list_devices()
-    return {
-        "devices": {name: entry.model_dump() for name, entry in devices.items()},
-    }
+    return {"devices": {name: entry.model_dump() for name, entry in devices.items()}}
 
 
 @router.get("/scan", dependencies=[Depends(require_api_key)])
@@ -114,9 +120,8 @@ async def scan_ble(
     timeout: float = Query(default=5.0, ge=0.2, le=30.0),
     adapter: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ble_manager = request.app.state.ble_manager
     try:
-        result = await ble_manager.scan(timeout=timeout, adapter=adapter)
+        result = await request.app.state.ble_manager.scan(timeout=timeout, adapter=adapter)
     except BLEError as exc:
         raise _map_execution_error(exc) from exc
     return {
@@ -137,20 +142,8 @@ async def scan_ble(
 
 @router.post("/raw", response_model=CommandResponse, dependencies=[Depends(require_api_key)])
 async def raw_write(body: RawWriteRequest, request: Request) -> CommandResponse:
-    dispatcher = request.app.state.dispatcher
-    options = BleExecutionOptions(
-        adapter=body.adapter,
-        connect_timeout=body.connect_timeout,
-        retries=body.retries,
-    )
     try:
-        result = await dispatcher.execute_raw(
-            mac=body.mac,
-            characteristic_uuid=body.characteristic_uuid,
-            payload_hex=body.payload_hex,
-            response=body.response,
-            options=options,
-        )
+        result = await execute_raw_write(request.app.state.ble_manager, body)
     except Exception as exc:
         raise _map_execution_error(exc) from exc
 
@@ -175,9 +168,9 @@ async def trigger_device(
     request: Request,
 ) -> CommandResponse:
     params = await _parse_optional_params(request)
-    dispatcher = request.app.state.dispatcher
     try:
-        resolved, result = await dispatcher.execute_device_command(
+        resolved, result = await request.app.state.device_registry.trigger(
+            request.app.state.ble_manager,
             device_name,
             command,
             params,

@@ -7,14 +7,28 @@ import logging
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 from pydantic import ValidationError
 
-from drivers.base import BaseDriver, BaseDriverPlugin, DriverLoadError, DriverMetadata, UnknownDriverError
+from core.ble_manager import BleExecutionOptions, BleExecutionResult, GattWriteStep
+from drivers.base import (
+    BaseDriver,
+    BaseDriverPlugin,
+    CommandDescriptor,
+    DriverError,
+    DriverLoadError,
+    DriverMetadata,
+    InvalidCommandParamsError,
+    ParamDescriptor,
+    UnknownCommandError,
+    UnknownDriverError,
+)
 from drivers.schema import YamlDriverProfile
-from drivers.yaml_driver import YamlDriver
+
+if TYPE_CHECKING:
+    from core.ble_manager import BLEManager
 
 logger = logging.getLogger(__name__)
 _BUILTIN_PLUGINS_DIR = (Path(__file__).resolve().parent / "plugins").resolve()
@@ -43,7 +57,6 @@ for _ch in ("t", "T", "f", "F"):
 
 
 def _safe_load_yaml12(raw_text: str) -> Any:
-    """Parse YAML using _Yaml12SafeLoader without calling yaml.load directly."""
     loader = _Yaml12SafeLoader(raw_text)
     try:
         return loader.get_single_data()
@@ -51,14 +64,17 @@ def _safe_load_yaml12(raw_text: str) -> Any:
         loader.dispose()
 
 
-def _iter_files(directories: list[Path], suffixes: set[str], *, skip_underscore: bool = False) -> list[Path]:
+def _iter_files(
+    directories: list[Path],
+    suffixes: set[str],
+    *,
+    skip_underscore: bool = False,
+) -> list[Path]:
     found: list[Path] = []
     for directory in directories:
         if not directory.exists():
-            logger.debug("Driver directory does not exist: %s", directory)
             continue
-        entries = sorted(directory.iterdir())
-        for path in entries:
+        for path in sorted(directory.iterdir()):
             if not path.is_file() or path.suffix not in suffixes:
                 continue
             if skip_underscore and path.name.startswith("_"):
@@ -67,8 +83,97 @@ def _iter_files(directories: list[Path], suffixes: set[str], *, skip_underscore:
     return found
 
 
+class YamlDriver(BaseDriver):
+    """Runtime Tier 2 driver backed by a validated YamlDriverProfile."""
+
+    tier: Literal["yaml"] = "yaml"
+
+    def __init__(self, profile: YamlDriverProfile) -> None:
+        self.profile = profile
+        self.driver_id = profile.id
+
+    def metadata(self) -> DriverMetadata:
+        commands_meta: dict[str, CommandDescriptor] = {}
+        for cmd_name, cmd_spec in self.profile.commands.items():
+            params_meta = {
+                param_name: ParamDescriptor(
+                    type=param_spec.type,
+                    description=param_spec.description,
+                    required=param_spec.required,
+                    default=param_spec.default,
+                    min=param_spec.min,
+                    max=param_spec.max,
+                    choices=list(param_spec.values.keys()) if param_spec.values else None,
+                )
+                for param_name, param_spec in cmd_spec.params.items()
+            }
+            commands_meta[cmd_name] = CommandDescriptor(
+                description=cmd_spec.description,
+                params=params_meta,
+            )
+
+        return DriverMetadata(
+            id=self.profile.id,
+            tier="yaml",
+            name=self.profile.name,
+            vendor=self.profile.vendor,
+            model=self.profile.model,
+            description=self.profile.description,
+            commands=commands_meta,
+        )
+
+    def build_steps(
+        self,
+        command: str,
+        params: dict[str, Any] | None = None,
+    ) -> list[GattWriteStep]:
+        cmd_spec = self.profile.commands.get(command)
+        if cmd_spec is None:
+            available = ", ".join(sorted(self.profile.commands.keys()))
+            raise UnknownCommandError(
+                f"Driver '{self.driver_id}' has no command '{command}'. Available: {available}"
+            )
+
+        try:
+            payload = cmd_spec.render_payload(params)
+        except ValueError as exc:
+            raise InvalidCommandParamsError(str(exc)) from exc
+
+        characteristic_uuid = cmd_spec.characteristic_uuid or self.profile.characteristic_uuid
+        if characteristic_uuid is None:
+            raise DriverError(
+                f"Driver '{self.driver_id}' command '{command}' has no characteristic_uuid."
+            )
+        response = cmd_spec.response if cmd_spec.response is not None else self.profile.response
+        return [
+            GattWriteStep(
+                characteristic_uuid=characteristic_uuid,
+                payload=payload,
+                response=response,
+                delay_after=cmd_spec.delay_after,
+            )
+        ]
+
+    async def execute(
+        self,
+        ble_manager: BLEManager,
+        mac: str,
+        command: str,
+        params: dict[str, Any] | None = None,
+        *,
+        options: BleExecutionOptions | None = None,
+    ) -> BleExecutionResult:
+        opts = options or BleExecutionOptions()
+        merged = BleExecutionOptions(
+            adapter=opts.adapter,
+            connect_timeout=opts.connect_timeout or self.profile.connect_timeout,
+            retries=self.profile.retries if opts.retries is None else opts.retries,
+        )
+        return await super().execute(ble_manager, mac, command, params, options=merged)
+
+
 class DriverRegistry:
-    """In-memory registry of validated Tier 2 YAML profiles and Tier 3 plugins."""
+    """Loaded Tier 2 YAML profiles and Tier 3 Python plugins."""
 
     def __init__(self) -> None:
         self._drivers: dict[str, BaseDriver] = {}
@@ -126,9 +231,8 @@ def load_yaml_driver(path: Path) -> YamlDriver:
 
 
 def load_plugin_file(path: Path) -> list[BaseDriverPlugin]:
-    """Import one Tier 3 Python plugin file and instantiate BaseDriverPlugin subclasses."""
-    resolved_dir = path.parent.resolve()
-    if resolved_dir == _BUILTIN_PLUGINS_DIR:
+    """Import a Tier 3 Python plugin file and instantiate BaseDriverPlugin subclasses."""
+    if path.parent.resolve() == _BUILTIN_PLUGINS_DIR:
         module_name = f"drivers.plugins.{path.stem}"
         try:
             module = importlib.import_module(module_name)
@@ -139,7 +243,6 @@ def load_plugin_file(path: Path) -> list[BaseDriverPlugin]:
         spec = importlib.util.spec_from_file_location(module_name, path)
         if spec is None or spec.loader is None:
             raise DriverLoadError(f"Cannot load plugin module spec from '{path}'.")
-
         module = importlib.util.module_from_spec(spec)
         sys.modules[module_name] = module
         try:
@@ -184,14 +287,11 @@ def load_driver_registry(
             plugin_dirs.append(extra_plugins)
 
     for path in _iter_files(yaml_dirs, {".yaml", ".yml"}):
-        driver = load_yaml_driver(path)
-        registry.register(driver)
-        logger.debug("Loaded YAML driver '%s' from %s", driver.driver_id, path)
+        registry.register(load_yaml_driver(path))
 
     for path in _iter_files(plugin_dirs, {".py"}, skip_underscore=True):
         for plugin in load_plugin_file(path):
             registry.register(plugin)
-            logger.debug("Loaded Python plugin '%s' from %s", plugin.driver_id, path)
 
     logger.info("Loaded %d BLE drivers", len(registry))
     return registry

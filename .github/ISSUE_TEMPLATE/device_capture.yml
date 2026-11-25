@@ -1,0 +1,50 @@
+name: Share a BLE Device Capture
+description: Post GATT UUIDs and hex payloads from nRF Connect or Wireshark so we can add a YAML profile.
+title: "[Device]: "
+labels: ["device-profile"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have a BLE device with a dead hub or abandoned app? Paste what you captured below. You do not need to write code or open a pull request yourself.
+  - type: input
+    id: hardware
+    attributes:
+      label: Brand and Model
+      placeholder: "e.g. Fingerbot Plus / Generic Sunset Lamp"
+    validations:
+      required: true
+  - type: input
+    id: uuid
+    attributes:
+      label: Write Characteristic UUID
+      description: Found in nRF Connect or Wireshark (`btatt.opcode == 0x12 || btatt.opcode == 0x52`).
+      placeholder: "e.g. 0000fff3-0000-1000-8000-00805f9b34fb"
+    validations:
+      required: true
+  - type: dropdown
+    id: write_mode
+    attributes:
+      label: Write Mode
+      options:
+        - "Write Without Response (0x52 / response: false)"
+        - "Write With Response (0x12 / response: true)"
+        - "Not sure"
+    validations:
+      required: true
+  - type: textarea
+    id: commands
+    attributes:
+      label: Captured Hex Payloads
+      description: List each action and the hex bytes that triggered it (tested via nRF Connect or `POST /raw`).
+      placeholder: |
+        on: cc2333
+        off: cc2433
+        brightness 50%: ...
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Extra Notes
+      placeholder: Firmware version, pairing quirks, or advertised BLE local name.

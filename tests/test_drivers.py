@@ -23,7 +23,15 @@ def test_starter_drivers_load_and_encode_correctly() -> None:
     assert registry.has("switchbot_bot")
     assert registry.has("switchbot_curtain")
     assert registry.has("elk_bledom_led")
+    assert registry.has("triones_led")
     assert registry.has("govee_led_stub")
+
+    # Triones default parameter and RGB encoding
+    triones = registry.get("triones_led")
+    assert triones.build_steps("white")[0].payload == bytes.fromhex("56000000ff0faa")
+    assert triones.build_steps("color", {"r": 0, "g": 255, "b": 16})[0].payload == bytes.fromhex(
+        "5600ff1000f0aa"
+    )
 
     # SwitchBot Bot verification
     bot = registry.get("switchbot_bot")
@@ -80,6 +88,8 @@ def test_govee_tier3_plugin_xor_checksum() -> None:
 
     with pytest.raises(InvalidCommandParamsError):
         govee.build_steps("brightness", {"brightness": 999})
+    with pytest.raises(InvalidCommandParamsError):
+        govee.build_steps("brightness", {"brightness": 100, "typo": 1})
     with pytest.raises(UnknownCommandError):
         govee.build_steps("blink")
 
@@ -171,6 +181,25 @@ commands:
     )
     with pytest.raises(DriverLoadError):
         load_yaml_driver(mismatch)
+
+    optional_no_default = tmp_path / "opt_no_default.yaml"
+    optional_no_default.write_text(
+        """
+id: opt_no_default
+name: Optional Without Default
+characteristic_uuid: "fff3"
+commands:
+  dim:
+    template_hex: "aa{level:02x}"
+    params:
+      level:
+        type: int
+        required: false
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(DriverLoadError):
+        load_yaml_driver(optional_no_default)
 
 
 def test_json_schema_export_is_valid() -> None:

@@ -32,7 +32,7 @@ def _env_int(name: str, default: int) -> int:
 class Settings:
     """Application settings loaded from DIEENGS_* environment variables."""
 
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8000
     api_key: str | None = None
     devices_file: Path = _BASE_DIR / "devices.yaml"
@@ -68,7 +68,7 @@ class Settings:
         adapter = os.getenv("DIEENGS_BLE_ADAPTER")
 
         return cls(
-            host=os.getenv("DIEENGS_HOST", "0.0.0.0"),
+            host=os.getenv("DIEENGS_HOST", "127.0.0.1"),
             port=_env_int("DIEENGS_PORT", 8000),
             api_key=api_key.strip() if api_key and api_key.strip() else None,
             devices_file=Path(os.getenv("DIEENGS_DEVICES_FILE", str(_BASE_DIR / "devices.yaml"))),

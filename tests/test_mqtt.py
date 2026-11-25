@@ -8,7 +8,6 @@ import pytest
 
 from config import Settings
 from core.ble_manager import BLEManager
-from core.dispatcher import CommandDispatcher
 from core.registry import DeviceRegistry
 from drivers.loader import load_driver_registry
 from mqtt.bridge import MQTTBridge
@@ -44,24 +43,19 @@ devices:
     )
     devices = DeviceRegistry.load(settings.devices_file, drivers)
     ble = BLEManager(retries=0)
-    dispatcher = CommandDispatcher(
-        ble_manager=ble,
-        driver_registry=drivers,
-        device_registry=devices,
-    )
-    return MQTTBridge(settings, dispatcher), ble
+    return MQTTBridge(settings, ble, devices), ble
 
 
 @pytest.mark.asyncio
 async def test_mqtt_routing_raw_and_registered_devices(tmp_path: Path) -> None:
-    writes: list[tuple[str, bytes]] = []
+    writes: list[tuple[str, bytes, bool]] = []
 
     def client_factory(mac: str, **kwargs: object) -> MagicMock:
         client = MagicMock()
         client.is_connected = True
 
         async def write(uuid: str, payload: bytes, response: bool = False) -> None:
-            writes.append((mac, payload))
+            writes.append((mac, payload, response))
 
         client.connect = AsyncMock()
         client.write_gatt_char = AsyncMock(side_effect=write)
@@ -73,7 +67,6 @@ async def test_mqtt_routing_raw_and_registered_devices(tmp_path: Path) -> None:
     with patch("bleak.BleakClient", MagicMock(side_effect=client_factory)):
         await ble.start()
         try:
-            # 1. Plain string command on dieengs/front_door_buzzer/set
             topic, body = await bridge.handle_message(
                 "dieengs/front_door_buzzer/set",
                 b"press",
@@ -82,7 +75,6 @@ async def test_mqtt_routing_raw_and_registered_devices(tmp_path: Path) -> None:
             assert body["status"] == "ok"
             assert body["payloads_hex"] == ["570100"]
 
-            # 2. Parameterized JSON command on dieengs/desk_led_strip/set
             topic, body = await bridge.handle_message(
                 "dieengs/desk_led_strip/set",
                 json.dumps({"command": "brightness", "params": {"brightness": 50}}).encode(),
@@ -91,7 +83,7 @@ async def test_mqtt_routing_raw_and_registered_devices(tmp_path: Path) -> None:
             assert body["status"] == "ok"
             assert body["payloads_hex"] == ["7e00013200000000ef"]
 
-            # 3. Tier 1 raw command on dieengs/raw/set
+            # String "false" for response must parse as False, not Python bool("false") == True
             topic, body = await bridge.handle_message(
                 "dieengs/raw/set",
                 json.dumps(
@@ -99,6 +91,7 @@ async def test_mqtt_routing_raw_and_registered_devices(tmp_path: Path) -> None:
                         "mac": "de:ad:be:ef:00:01",
                         "characteristic_uuid": "fff3",
                         "payload_hex": "cafe",
+                        "response": "false",
                     }
                 ).encode(),
             )
@@ -106,19 +99,32 @@ async def test_mqtt_routing_raw_and_registered_devices(tmp_path: Path) -> None:
             assert body["status"] == "ok"
             assert body["payloads_hex"] == ["cafe"]
 
-            # 4. Invalid command produces structured error payload
+            # Negative connect_timeout is rejected cleanly
+            topic, body = await bridge.handle_message(
+                "dieengs/raw/set",
+                json.dumps(
+                    {
+                        "mac": "de:ad:be:ef:00:01",
+                        "characteristic_uuid": "fff3",
+                        "payload_hex": "cafe",
+                        "connect_timeout": -2,
+                    }
+                ).encode(),
+            )
+            assert topic == "dieengs/raw/result"
+            assert body["status"] == "error"
+
             topic, body = await bridge.handle_message(
                 "dieengs/front_door_buzzer/set",
                 b"nonexistent",
             )
             assert topic == "dieengs/front_door_buzzer/result"
             assert body["status"] == "error"
-            assert "error" in body
         finally:
             await ble.stop()
 
     assert writes == [
-        ("AA:BB:CC:DD:EE:FF", bytes.fromhex("570100")),
-        ("11:22:33:44:55:66", bytes.fromhex("7e00013200000000ef")),
-        ("DE:AD:BE:EF:00:01", bytes.fromhex("cafe")),
+        ("AA:BB:CC:DD:EE:FF", bytes.fromhex("570100"), False),
+        ("11:22:33:44:55:66", bytes.fromhex("7e00013200000000ef"), False),
+        ("DE:AD:BE:EF:00:01", bytes.fromhex("cafe"), False),
     ]

@@ -32,7 +32,7 @@ py-modules = ["app", "cli", "config"]
 packages = ["api", "core", "drivers", "drivers.plugins", "mqtt"]
 
 [tool.setuptools.package-data]
-drivers = ["yaml/*.yaml", "schema.json"]
+drivers = ["yaml/*.yaml", "schema.json", "profile.template.yaml"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

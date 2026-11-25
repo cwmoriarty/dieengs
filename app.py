@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from functools import lru_cache
+from typing import Any, AsyncIterator
 
 from fastapi import FastAPI
 
 from api.routes import router
 from config import Settings
 from core.ble_manager import BLEManager
-from core.dispatcher import CommandDispatcher
 from core.registry import DeviceRegistry
 from drivers.loader import load_driver_registry
 from mqtt.bridge import MQTTBridge
@@ -20,7 +20,7 @@ def create_app(
     *,
     ble_manager: BLEManager | None = None,
 ) -> FastAPI:
-    """Application factory initializing drivers, device registry, BLE queue, and MQTT."""
+    """Build the FastAPI application, BLE queue, driver registry, and optional MQTT bridge."""
     cfg = settings or Settings.from_env()
     logging.basicConfig(
         level=getattr(logging, cfg.log_level, logging.INFO),
@@ -41,13 +41,8 @@ def create_app(
         retries=cfg.ble_retries,
         retry_backoff=cfg.ble_retry_backoff,
     )
-    dispatcher = CommandDispatcher(
-        ble_manager=ble,
-        driver_registry=driver_registry,
-        device_registry=device_registry,
-    )
     mqtt_bridge = (
-        MQTTBridge(cfg, dispatcher)
+        MQTTBridge(cfg, ble, device_registry)
         if (cfg.mqtt_enabled and cfg.mqtt_host)
         else None
     )
@@ -67,17 +62,24 @@ def create_app(
     fastapi_app = FastAPI(
         title="DieEngs BLE Bridge",
         version="0.1.0",
-        description="Lightweight two-way BLE to HTTP/MQTT bridge",
+        description="Two-way BLE to HTTP and MQTT bridge",
         lifespan=lifespan,
     )
     fastapi_app.state.settings = cfg
     fastapi_app.state.ble_manager = ble
     fastapi_app.state.driver_registry = driver_registry
     fastapi_app.state.device_registry = device_registry
-    fastapi_app.state.dispatcher = dispatcher
     fastapi_app.state.mqtt_bridge = mqtt_bridge
     fastapi_app.include_router(router)
     return fastapi_app
 
 
-app = create_app()
+@lru_cache(maxsize=1)
+def _get_default_app() -> FastAPI:
+    return create_app()
+
+
+def __getattr__(name: str) -> Any:
+    if name == "app":
+        return _get_default_app()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

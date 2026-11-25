@@ -6,24 +6,32 @@ import logging
 import ssl
 from typing import Any
 
+from pydantic import ValidationError
+
 from config import Settings
-from core.ble_manager import BleExecutionOptions
-from core.dispatcher import CommandDispatcher
+from core.ble_manager import BLEManager
+from core.registry import DeviceRegistry, RawWriteRequest, execute_raw_write
 
 try:
     import aiomqtt
-except ImportError:  # pragma: no cover - optional dependency guard
+except ImportError:  # pragma: no cover
     aiomqtt = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
 
 class MQTTBridge:
-    """Async MQTT subscriber and publisher forwarding commands to CommandDispatcher."""
+    """Async MQTT subscriber and publisher for BLE device control."""
 
-    def __init__(self, settings: Settings, dispatcher: CommandDispatcher) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        ble_manager: BLEManager,
+        device_registry: DeviceRegistry,
+    ) -> None:
         self.settings = settings
-        self.dispatcher = dispatcher
+        self.ble_manager = ble_manager
+        self.device_registry = device_registry
         self.prefix = settings.mqtt_prefix.strip("/") or "dieengs"
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -95,14 +103,13 @@ class MQTTBridge:
                     async for message in client.messages:
                         if self._stop_event.is_set():
                             break
-                        topic_str = str(message.topic)
                         raw_payload = (
                             message.payload
                             if isinstance(message.payload, (bytes, bytearray))
                             else str(message.payload).encode("utf-8")
                         )
                         result_topic, response_payload = await self.handle_message(
-                            topic_str,
+                            str(message.topic),
                             bytes(raw_payload),
                         )
                         if result_topic is not None:
@@ -139,7 +146,6 @@ class MQTTBridge:
         topic: str,
         payload: bytes,
     ) -> tuple[str | None, dict[str, Any]]:
-        """Process one incoming MQTT command message and return (result_topic, body)."""
         if topic == f"{self.prefix}/raw/set":
             return await self._handle_raw_message(payload)
 
@@ -159,18 +165,8 @@ class MQTTBridge:
             data = json.loads(payload.decode("utf-8"))
             if not isinstance(data, dict):
                 raise ValueError("MQTT raw payload must be a JSON object.")
-            options = BleExecutionOptions(
-                adapter=data.get("adapter"),
-                connect_timeout=data.get("connect_timeout"),
-                retries=data.get("retries"),
-            )
-            result = await self.dispatcher.execute_raw(
-                mac=str(data["mac"]),
-                characteristic_uuid=str(data["characteristic_uuid"]),
-                payload_hex=str(data["payload_hex"]),
-                response=bool(data.get("response", False)),
-                options=options,
-            )
+            req = RawWriteRequest.model_validate(data)
+            result = await execute_raw_write(self.ble_manager, req)
             return result_topic, {
                 "status": "ok",
                 "mac": result.mac,
@@ -179,8 +175,8 @@ class MQTTBridge:
                 "attempts": result.attempts,
                 "duration_ms": result.duration_ms,
             }
-        except KeyError as exc:
-            return result_topic, {"status": "error", "error": f"Missing required field: {exc}"}
+        except ValidationError as exc:
+            return result_topic, {"status": "error", "error": str(exc)}
         except Exception as exc:
             logger.warning("MQTT raw command failed: %s", exc)
             return result_topic, {"status": "error", "error": str(exc)}
@@ -210,7 +206,8 @@ class MQTTBridge:
             else:
                 command = text
 
-            resolved, result = await self.dispatcher.execute_device_command(
+            resolved, result = await self.device_registry.trigger(
+                self.ble_manager,
                 device_name,
                 command,
                 params,

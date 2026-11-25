@@ -8,7 +8,14 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from core.ble_manager import normalize_mac
+from core.ble_manager import (
+    BLEManager,
+    BleExecutionOptions,
+    BleExecutionResult,
+    normalize_mac,
+    normalize_uuid,
+    parse_hex_payload,
+)
 from drivers.base import BaseDriver, DriverLoadError
 from drivers.loader import DriverRegistry
 
@@ -16,18 +23,43 @@ logger = logging.getLogger(__name__)
 
 
 class UnknownDeviceError(Exception):
-    """Raised when a requested friendly device name is not in devices.yaml."""
+    """Requested device name is not present in devices.yaml."""
+
+
+class RawWriteRequest(BaseModel):
+    """Validated Tier 1 raw GATT write request shared by HTTP, MQTT, and CLI."""
+
+    mac: str = Field(..., description="Target BLE MAC address or CoreBluetooth UUID")
+    characteristic_uuid: str = Field(..., description="GATT characteristic UUID")
+    payload_hex: str = Field(..., description="Hex bytes to write (for example '570100')")
+    response: bool = Field(default=False, description="Use GATT write-with-response")
+    adapter: str | None = Field(default=None, description="Optional BlueZ adapter (for example hci0)")
+    connect_timeout: float | None = Field(default=None, gt=0)
+    retries: int | None = Field(default=None, ge=0)
+
+
+async def execute_raw_write(ble_manager: BLEManager, req: RawWriteRequest) -> BleExecutionResult:
+    """Validate and execute a Tier 1 raw GATT write."""
+    mac = normalize_mac(req.mac)
+    uuid = normalize_uuid(req.characteristic_uuid)
+    payload = parse_hex_payload(req.payload_hex)
+    options = BleExecutionOptions(
+        adapter=req.adapter,
+        connect_timeout=req.connect_timeout,
+        retries=req.retries,
+    )
+    return await ble_manager.write_raw(mac, uuid, payload, response=req.response, options=options)
 
 
 class DeviceEntry(BaseModel):
-    """Configuration entry for one named BLE device in devices.yaml."""
+    """One named BLE device in devices.yaml."""
 
     mac: str
     driver: str
     description: str = ""
     adapter: str | None = None
-    connect_timeout: float | None = None
-    retries: int | None = None
+    connect_timeout: float | None = Field(default=None, gt=0)
+    retries: int | None = Field(default=None, ge=0)
     default_params: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("mac")
@@ -35,38 +67,20 @@ class DeviceEntry(BaseModel):
     def _validate_mac(cls, value: str) -> str:
         return normalize_mac(value)
 
-    @field_validator("connect_timeout")
-    @classmethod
-    def _validate_timeout(cls, value: float | None) -> float | None:
-        if value is not None and value <= 0:
-            raise ValueError("connect_timeout must be > 0.")
-        return value
-
-    @field_validator("retries")
-    @classmethod
-    def _validate_retries(cls, value: int | None) -> int | None:
-        if value is not None and value < 0:
-            raise ValueError("retries must be >= 0.")
-        return value
-
 
 class DevicesConfig(BaseModel):
-    """Root structure of devices.yaml."""
-
     devices: dict[str, DeviceEntry] = Field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class ResolvedDevice:
-    """Resolved friendly device name paired with its validated driver instance."""
-
     name: str
     entry: DeviceEntry
     driver: BaseDriver
 
 
 class DeviceRegistry:
-    """Registry mapping friendly names (e.g. front_door_buzzer) to MAC + driver."""
+    """Maps friendly names (like front_door_buzzer) to MAC addresses and drivers."""
 
     def __init__(
         self,
@@ -77,21 +91,16 @@ class DeviceRegistry:
         self._driver_registry = driver_registry
 
     @classmethod
-    def load(
-        cls,
-        devices_file: Path,
-        driver_registry: DriverRegistry,
-    ) -> DeviceRegistry:
+    def load(cls, devices_file: Path, driver_registry: DriverRegistry) -> DeviceRegistry:
         if not devices_file.exists():
             logger.warning(
-                "Devices config '%s' not found; starting with 0 registered devices (Tier 1 /raw and /scan still active).",
+                "Devices file '%s' not found; starting with 0 registered devices.",
                 devices_file,
             )
             return cls(devices={}, driver_registry=driver_registry)
 
         try:
-            raw_text = devices_file.read_text(encoding="utf-8")
-            parsed = yaml.safe_load(raw_text)
+            parsed = yaml.safe_load(devices_file.read_text(encoding="utf-8"))
         except Exception as exc:
             raise DriverLoadError(f"Failed to read devices config '{devices_file}': {exc}") from exc
 
@@ -107,10 +116,8 @@ class DeviceRegistry:
         except ValidationError as exc:
             raise DriverLoadError(f"Invalid devices config '{devices_file}':\n{exc}") from exc
 
-        for dev_name, entry in config.devices.items():
-            # Verify referenced driver exists at startup so misconfigs fail loudly.
+        for entry in config.devices.values():
             driver_registry.get(entry.driver)
-            logger.debug("Registered device '%s' -> %s (%s)", dev_name, entry.mac, entry.driver)
 
         logger.info("Loaded %d configured BLE devices from %s", len(config.devices), devices_file)
         return cls(devices=config.devices, driver_registry=driver_registry)
@@ -121,8 +128,34 @@ class DeviceRegistry:
             raise UnknownDeviceError(f"Device '{name}' is not registered in devices.yaml.")
         if self._driver_registry is None:
             raise RuntimeError("DeviceRegistry has no DriverRegistry attached.")
-        driver = self._driver_registry.get(entry.driver)
-        return ResolvedDevice(name=name, entry=entry, driver=driver)
+        return ResolvedDevice(name=name, entry=entry, driver=self._driver_registry.get(entry.driver))
+
+    async def trigger(
+        self,
+        ble_manager: BLEManager,
+        device_name: str,
+        command: str,
+        params: dict[str, Any] | None = None,
+    ) -> tuple[ResolvedDevice, BleExecutionResult]:
+        """Resolve a named device and run a Tier 2 YAML or Tier 3 plugin command."""
+        resolved = self.get(device_name)
+        merged_params = dict(resolved.entry.default_params)
+        if params:
+            merged_params.update(params)
+
+        options = BleExecutionOptions(
+            adapter=resolved.entry.adapter,
+            connect_timeout=resolved.entry.connect_timeout,
+            retries=resolved.entry.retries,
+        )
+        result = await resolved.driver.execute(
+            ble_manager,
+            resolved.entry.mac,
+            command,
+            merged_params or None,
+            options=options,
+        )
+        return resolved, result
 
     def list_devices(self) -> dict[str, DeviceEntry]:
         return {k: self._devices[k] for k in sorted(self._devices.keys())}

@@ -1,0 +1,40 @@
+id: triones_led
+name: Triones / HappyLighting RGBW LED
+vendor: Generic
+model: Triones / HappyLighting
+description: Unencrypted BLE RGBW controller used in inexpensive generic bulbs and LED strips.
+characteristic_uuid: "0000ffd9-0000-1000-8000-00805f9b34fb"
+response: false
+commands:
+  on:
+    description: Turn controller ON
+    payload_hex: "cc2333"
+  off:
+    description: Turn controller OFF
+    payload_hex: "cc2433"
+  color:
+    description: Set RGB color channels (0-255)
+    template_hex: "56{r:02x}{g:02x}{b:02x}00f0aa"
+    params:
+      r:
+        type: int
+        min: 0
+        max: 255
+      g:
+        type: int
+        min: 0
+        max: 255
+      b:
+        type: int
+        min: 0
+        max: 255
+  white:
+    description: Set warm white channel (0-100%, defaults to 100%)
+    template_hex: "56000000{level:02x}0faa"
+    params:
+      level:
+        type: int
+        min: 0
+        max: 100
+        default: 100
+        scale_to: [0, 255]

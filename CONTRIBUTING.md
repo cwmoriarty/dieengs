@@ -2,6 +2,8 @@
 
 DieEngs relies on community hardware captures for obscure and discontinued Bluetooth LE devices. You do not need to know Python to add a new device.
 
+If you do not use Git, open a **Share a BLE Device Capture** issue on GitHub and paste the UUID and hex bytes you found. Another contributor can turn your capture into a YAML file.
+
 ## Add a YAML device profile
 
 1. Copy [drivers/profile.template.yaml](drivers/profile.template.yaml) to `drivers/yaml/<brand>_<model>.yaml`.

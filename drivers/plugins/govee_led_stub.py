@@ -100,6 +100,12 @@ class GoveeLedStubPlugin(BaseDriverPlugin):
             },
         )
 
+    @staticmethod
+    def _check_keys(params: dict[str, Any], allowed: set[str]) -> None:
+        extra = set(params.keys()) - allowed
+        if extra:
+            raise InvalidCommandParamsError(f"Unknown parameters: {', '.join(sorted(extra))}")
+
     def build_steps(
         self,
         command: str,
@@ -108,21 +114,20 @@ class GoveeLedStubPlugin(BaseDriverPlugin):
         args = dict(params or {})
 
         if command == "on":
-            if args:
-                raise InvalidCommandParamsError("Command 'on' does not accept parameters.")
+            self._check_keys(args, set())
             packet = self.pack_frame(0x33, 0x01, b"\x01")
         elif command == "off":
-            if args:
-                raise InvalidCommandParamsError("Command 'off' does not accept parameters.")
+            self._check_keys(args, set())
             packet = self.pack_frame(0x33, 0x01, b"\x00")
         elif command == "brightness":
+            self._check_keys(args, {"brightness"})
             level = self._require_int(args, "brightness", 0, 255)
             packet = self.pack_frame(0x33, 0x04, bytes([level]))
         elif command == "color":
+            self._check_keys(args, {"r", "g", "b"})
             r = self._require_int(args, "r", 0, 255)
             g = self._require_int(args, "g", 0, 255)
             b = self._require_int(args, "b", 0, 255)
-            # Manual color mode (0x02) + RGB bytes
             packet = self.pack_frame(0x33, 0x05, bytes([0x02, r, g, b]))
         else:
             raise UnknownCommandError(

@@ -63,7 +63,10 @@ class YamlParamSpec(BaseModel):
             self.values = self._normalize_bool_values(self.values)
 
         if self.default is not None:
+            self.required = False
             self.encode_value(self.default, fmt=None)
+        elif not self.required:
+            raise ValueError("Optional parameter (required: false) must define a 'default' value.")
 
         return self
 

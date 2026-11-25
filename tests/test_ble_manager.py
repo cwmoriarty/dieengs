@@ -248,3 +248,53 @@ async def test_custom_session_runs_serialized_and_disconnects() -> None:
         "write:AA:BB:CC:DD:EE:FF:aabb",
         "disconnect:AA:BB:CC:DD:EE:FF",
     ]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_queued_write_releases_scan_gate() -> None:
+    gate = asyncio.Event()
+
+    def slow_client_factory(mac: str, **kwargs: object) -> MagicMock:
+        client = MagicMock()
+        client.is_connected = True
+
+        async def connect() -> None:
+            await gate.wait()
+
+        client.connect = AsyncMock(side_effect=connect)
+        client.write_gatt_char = AsyncMock()
+        client.disconnect = AsyncMock()
+        return client
+
+    def scanner_factory(*, detection_callback: object, adapter: str | None = None) -> MagicMock:
+        scanner = MagicMock()
+        scanner.start = AsyncMock()
+        scanner.stop = AsyncMock()
+        return scanner
+
+    with (
+        patch("bleak.BleakClient", MagicMock(side_effect=slow_client_factory)),
+        patch("bleak.BleakScanner", MagicMock(side_effect=scanner_factory)),
+    ):
+        manager = BLEManager(retries=0)
+        await manager.start()
+        try:
+            first_write = asyncio.create_task(
+                manager.write_raw("AA:BB:CC:DD:EE:01", "fff3", b"\x01")
+            )
+            await asyncio.sleep(0.01)
+            second_write = asyncio.create_task(
+                manager.write_raw("AA:BB:CC:DD:EE:02", "fff3", b"\x02")
+            )
+            await asyncio.sleep(0.01)
+            second_write.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await second_write
+
+            gate.set()
+            await first_write
+            # Scan gate must be clear now that first_write finished and second_write was cancelled
+            scan_res = await asyncio.wait_for(manager.scan(timeout=0.2), timeout=1.0)
+            assert scan_res.devices == []
+        finally:
+            await manager.stop()

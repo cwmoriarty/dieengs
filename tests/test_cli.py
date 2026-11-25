@@ -107,4 +107,9 @@ devices:
         trig_out = json.loads(capsys.readouterr().out)
         assert trig_out["device"] == "front_door_buzzer"
 
+        # Unknown device returns clean exit code 1 and message on stderr
+        assert cli.main(["trigger", "missing_device", "press"]) == 1
+        err_out = capsys.readouterr().err
+        assert "missing_device" in err_out
+
     assert writes == [b"\x57\x01\x00", b"\x57\x01\x00"]

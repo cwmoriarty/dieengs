@@ -4,8 +4,10 @@ import importlib
 import importlib.util
 import inspect
 import logging
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -119,6 +121,7 @@ class YamlDriver(BaseDriver):
             vendor=self.profile.vendor,
             model=self.profile.model,
             description=self.profile.description,
+            match=self.profile.match,
             commands=commands_meta,
         )
 
@@ -178,11 +181,11 @@ class DriverRegistry:
     def __init__(self) -> None:
         self._drivers: dict[str, BaseDriver] = {}
 
-    def register(self, driver: BaseDriver) -> None:
+    def register(self, driver: BaseDriver, *, allow_replace: bool = False) -> None:
         driver_id = getattr(driver, "driver_id", "").strip()
         if not driver_id:
             raise DriverLoadError(f"Driver {driver!r} has an empty driver_id.")
-        if driver_id in self._drivers:
+        if driver_id in self._drivers and not allow_replace:
             raise DriverLoadError(f"Duplicate driver_id '{driver_id}' detected.")
         self._drivers[driver_id] = driver
 
@@ -295,3 +298,28 @@ def load_driver_registry(
 
     logger.info("Loaded %d BLE drivers", len(registry))
     return registry
+
+
+def save_custom_yaml_driver(
+    custom_dir: Path,
+    profile: YamlDriverProfile,
+) -> tuple[YamlDriver, str]:
+    """Serialize, atomically save, and instantiate a user-created Tier 2 YAML driver."""
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    target_path = custom_dir / f"{profile.id}.yaml"
+    raw_dict = profile.model_dump(exclude_defaults=True, exclude_none=True)
+    for cmd_key, cmd_val in list(raw_dict.get("commands", {}).items()):
+        if isinstance(cmd_val, dict) and set(cmd_val.keys()) == {"payload_hex"}:
+            raw_dict["commands"][cmd_key] = cmd_val["payload_hex"]
+    yaml_text = yaml.safe_dump(raw_dict, sort_keys=False, allow_unicode=True)
+
+    fd, tmp_name = tempfile.mkstemp(dir=custom_dir, prefix=f".{profile.id}-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(yaml_text)
+        os.replace(tmp_name, target_path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+    return load_yaml_driver(target_path), yaml_text

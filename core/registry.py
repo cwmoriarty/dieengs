@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -20,6 +23,7 @@ from drivers.base import BaseDriver, DriverLoadError
 from drivers.loader import DriverRegistry
 
 logger = logging.getLogger(__name__)
+_DEVICE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 class UnknownDeviceError(Exception):
@@ -86,9 +90,11 @@ class DeviceRegistry:
         self,
         devices: dict[str, DeviceEntry] | None = None,
         driver_registry: DriverRegistry | None = None,
+        devices_file: Path | None = None,
     ) -> None:
         self._devices: dict[str, DeviceEntry] = dict(devices or {})
         self._driver_registry = driver_registry
+        self._devices_file = devices_file
 
     @classmethod
     def load(cls, devices_file: Path, driver_registry: DriverRegistry) -> DeviceRegistry:
@@ -97,7 +103,7 @@ class DeviceRegistry:
                 "Devices file '%s' not found; starting with 0 registered devices.",
                 devices_file,
             )
-            return cls(devices={}, driver_registry=driver_registry)
+            return cls(devices={}, driver_registry=driver_registry, devices_file=devices_file)
 
         try:
             parsed = yaml.safe_load(devices_file.read_text(encoding="utf-8"))
@@ -120,7 +126,64 @@ class DeviceRegistry:
             driver_registry.get(entry.driver)
 
         logger.info("Loaded %d configured BLE devices from %s", len(config.devices), devices_file)
-        return cls(devices=config.devices, driver_registry=driver_registry)
+        return cls(
+            devices=config.devices,
+            driver_registry=driver_registry,
+            devices_file=devices_file,
+        )
+
+    def _persist(self) -> None:
+        if self._devices_file is None:
+            return
+        self._devices_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "devices": {
+                name: self._devices[name].model_dump(exclude_defaults=True, exclude_none=True)
+                for name in sorted(self._devices.keys())
+            }
+        }
+        yaml_text = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=self._devices_file.parent,
+            prefix=".devices-",
+            suffix=".tmp",
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(yaml_text)
+            try:
+                os.replace(tmp_name, self._devices_file)
+            except OSError:
+                # Single-file Docker bind mounts raise EBUSY/EXDEV on rename; write in place.
+                Path(tmp_name).unlink(missing_ok=True)
+                self._devices_file.write_text(yaml_text, encoding="utf-8")
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+
+    def save_device(self, name: str, entry: DeviceEntry) -> ResolvedDevice:
+        """Add or update a device in memory and persist atomically to devices.yaml."""
+        clean_name = name.strip().lower()
+        if not _DEVICE_NAME_RE.match(clean_name) or clean_name == "raw":
+            raise ValueError(
+                "Device name must be lowercase letters, numbers, '_' or '-', and cannot be 'raw'."
+            )
+        if self._driver_registry is None:
+            raise RuntimeError("DeviceRegistry has no DriverRegistry attached.")
+        driver = self._driver_registry.get(entry.driver)
+        self._devices[clean_name] = entry
+        self._persist()
+        return ResolvedDevice(name=clean_name, entry=entry, driver=driver)
+
+    def remove_device(self, name: str) -> None:
+        """Remove a device from memory and persist atomically to devices.yaml."""
+        if name not in self._devices:
+            raise UnknownDeviceError(f"Device '{name}' is not registered in devices.yaml.")
+        del self._devices[name]
+        self._persist()
+
+    def mac_to_name_map(self) -> dict[str, str]:
+        return {entry.mac.upper(): name for name, entry in self._devices.items()}
 
     def get(self, name: str) -> ResolvedDevice:
         entry = self._devices.get(name)

@@ -27,10 +27,11 @@ def create_app(
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
 
+    custom_drivers_dir = cfg.extra_drivers_dir or (cfg.devices_file.parent / "custom_drivers")
     driver_registry = load_driver_registry(
         yaml_dir=cfg.yaml_drivers_dir,
         plugins_dir=cfg.plugins_dir,
-        extra_dir=cfg.extra_drivers_dir,
+        extra_dir=custom_drivers_dir,
     )
     device_registry = DeviceRegistry.load(cfg.devices_file, driver_registry)
     ble = ble_manager or BLEManager(
@@ -66,6 +67,7 @@ def create_app(
         lifespan=lifespan,
     )
     fastapi_app.state.settings = cfg
+    fastapi_app.state.custom_drivers_dir = custom_drivers_dir
     fastapi_app.state.ble_manager = ble
     fastapi_app.state.driver_registry = driver_registry
     fastapi_app.state.device_registry = device_registry

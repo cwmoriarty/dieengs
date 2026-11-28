@@ -239,6 +239,7 @@ class DiscoveredDevice:
     rssi: int | None
     service_uuids: list[str]
     manufacturer_ids: list[int]
+    service_data: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -256,6 +257,22 @@ class _QueuedTask:
     counted_write: bool = field(default=False, compare=False)
 
 
+def _normalize_service_data(raw_sd: Any) -> dict[str, str]:
+    if not isinstance(raw_sd, dict):
+        return {}
+    out: dict[str, str] = {}
+    for raw_uuid, raw_bytes in raw_sd.items():
+        try:
+            key = normalize_uuid(str(raw_uuid))
+        except ValueError:
+            key = str(raw_uuid).lower()
+        if isinstance(raw_bytes, (bytes, bytearray)):
+            out[key] = bytes(raw_bytes).hex()
+        elif isinstance(raw_bytes, str):
+            out[key] = raw_bytes.lower()
+    return out
+
+
 def _record_device(
     discovered: dict[str, DiscoveredDevice],
     device: Any,
@@ -269,14 +286,32 @@ def _record_device(
     if rssi is None:
         rssi = getattr(device, "rssi", None)
     local_name = getattr(adv_data, "local_name", None) or getattr(device, "name", None)
-    service_uuids = list(getattr(adv_data, "service_uuids", []) or [])
+    raw_uuids = list(getattr(adv_data, "service_uuids", []) or [])
+    service_uuids: list[str] = []
+    for u in raw_uuids:
+        try:
+            service_uuids.append(normalize_uuid(str(u)))
+        except ValueError:
+            service_uuids.append(str(u).lower())
     mfg_raw = getattr(adv_data, "manufacturer_data", None) or {}
+    service_data = _normalize_service_data(getattr(adv_data, "service_data", None))
+    prev = discovered.get(normalized)
+    if prev is not None:
+        local_name = local_name or prev.name
+        service_uuids = sorted(set(prev.service_uuids) | set(service_uuids))
+        merged_sd = dict(prev.service_data)
+        merged_sd.update(service_data)
+        service_data = merged_sd
+        mfg_ids = sorted(set(prev.manufacturer_ids) | {int(k) for k in mfg_raw.keys()})
+    else:
+        mfg_ids = sorted(int(k) for k in mfg_raw.keys())
     discovered[normalized] = DiscoveredDevice(
         mac=normalized,
         name=local_name,
-        rssi=rssi,
+        rssi=rssi if rssi is not None else (prev.rssi if prev else None),
         service_uuids=service_uuids,
-        manufacturer_ids=sorted(int(k) for k in mfg_raw.keys()),
+        manufacturer_ids=mfg_ids,
+        service_data=service_data,
     )
 
 
@@ -428,19 +463,70 @@ class BLEManager:
     async def run_custom_session(
         self,
         mac: str,
-        session_fn: Callable[[Any], Awaitable[BleExecutionResult]],
+        session_fn: Callable[[Any], Awaitable[Any]],
         *,
         options: BleExecutionOptions | None = None,
-    ) -> BleExecutionResult:
+    ) -> Any:
         normalized_mac = normalize_mac(mac)
 
-        async def _session(client: Any, _attempt: int, _started: float) -> BleExecutionResult:
+        async def _session(client: Any, _attempt: int, _started: float) -> Any:
             return await session_fn(client)
 
         return await self._enqueue(
             priority=0,
             is_write=True,
             runner=lambda: self._execute_with_retries(normalized_mac, _session, options),
+        )
+
+    async def inspect_gatt(
+        self,
+        mac: str,
+        *,
+        options: BleExecutionOptions | None = None,
+    ) -> dict[str, Any]:
+        """Connect and enumerate GATT services and writable characteristics."""
+        normalized_mac = normalize_mac(mac)
+
+        async def _inspect(client: Any, attempt: int, started: float) -> dict[str, Any]:
+            services_out: list[dict[str, Any]] = []
+            writable_chars: list[dict[str, Any]] = []
+            for svc in getattr(client, "services", []) or []:
+                chars_out: list[dict[str, Any]] = []
+                for ch in getattr(svc, "characteristics", []) or []:
+                    props = sorted(str(p) for p in (getattr(ch, "properties", []) or []))
+                    writable = "write" in props or "write-without-response" in props
+                    char_info = {
+                        "uuid": str(ch.uuid),
+                        "service_uuid": str(svc.uuid),
+                        "description": getattr(ch, "description", "") or "",
+                        "properties": props,
+                        "writable": writable,
+                        "write_with_response": "write" in props and "write-without-response" not in props,
+                    }
+                    if writable:
+                        writable_chars.append(char_info)
+                    chars_out.append(char_info)
+                services_out.append(
+                    {
+                        "uuid": str(svc.uuid),
+                        "description": getattr(svc, "description", "") or "",
+                        "characteristics": chars_out,
+                    }
+                )
+            duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
+            return {
+                "mac": normalized_mac,
+                "services": services_out,
+                "writable_characteristics": writable_chars,
+                "writable_count": len(writable_chars),
+                "attempts": attempt,
+                "duration_ms": duration_ms,
+            }
+
+        return await self._enqueue(
+            priority=0,
+            is_write=True,
+            runner=lambda: self._execute_with_retries(normalized_mac, _inspect, options),
         )
 
     async def scan(
@@ -540,9 +626,9 @@ class BLEManager:
     async def _execute_with_retries(
         self,
         mac: str,
-        session_fn: Callable[[Any, int, float], Awaitable[BleExecutionResult]],
+        session_fn: Callable[[Any, int, float], Awaitable[Any]],
         options: BleExecutionOptions | None,
-    ) -> BleExecutionResult:
+    ) -> Any:
         opts = options or BleExecutionOptions()
         effective_adapter = opts.adapter or self.adapter
         effective_timeout = float(opts.connect_timeout or self.connect_timeout)

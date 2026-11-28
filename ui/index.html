@@ -1,0 +1,2282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>DieEngs — Bluetooth Bridge</title>
+  <style>
+    :root {
+      --bg-light: #f5f5f7;
+      --bg-dark: #0f1115;
+      --surface-light: #ffffff;
+      --surface-dark: #181b22;
+      --surface-subtle-light: #efeff4;
+      --surface-subtle-dark: #222631;
+      --text-light: #1d1d1f;
+      --text-dark: #f5f5f7;
+      --muted-light: #565863;
+      --muted-dark: #a1a6b4;
+      --border-light: #76767a;
+      --border-dark: #6b7080;
+      --hairline-light: #dcdce2;
+      --hairline-dark: #2c313f;
+      --accent-light: #0066cc;
+      --accent-dark: #4da3ff;
+      --accent-ink-light: #ffffff;
+      --accent-ink-dark: #06192d;
+      --ok-light: #137333;
+      --ok-dark: #5bb974;
+      --ok-bg-light: #e6f4ea;
+      --ok-bg-dark: #142e1f;
+      --warn-light: #9a5300;
+      --warn-dark: #fbbc04;
+      --warn-bg-light: #fef7e0;
+      --warn-bg-dark: #33270a;
+      --err-light: #c5221f;
+      --err-dark: #f28b82;
+      --err-bg-light: #fce8e6;
+      --err-bg-dark: #381818;
+      --scroll-thumb-light: #6b6b70;
+      --scroll-thumb-dark: #8a8f9e;
+      --scroll-track-light: #ececf1;
+      --scroll-track-dark: #16181f;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-subtle: var(--surface-subtle-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --border: var(--border-light);
+      --hairline: var(--hairline-light);
+      --accent: var(--accent-light);
+      --accent-ink: var(--accent-ink-light);
+      --ok: var(--ok-light);
+      --ok-bg: var(--ok-bg-light);
+      --warn: var(--warn-light);
+      --warn-bg: var(--warn-bg-light);
+      --err: var(--err-light);
+      --err-bg: var(--err-bg-light);
+      --scroll-thumb: var(--scroll-thumb-light);
+      --scroll-track: var(--scroll-track-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-subtle: var(--surface-subtle-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --border: var(--border-dark);
+        --hairline: var(--hairline-dark);
+        --accent: var(--accent-dark);
+        --accent-ink: var(--accent-ink-dark);
+        --ok: var(--ok-dark);
+        --ok-bg: var(--ok-bg-dark);
+        --warn: var(--warn-dark);
+        --warn-bg: var(--warn-bg-dark);
+        --err: var(--err-dark);
+        --err-bg: var(--err-bg-dark);
+        --scroll-thumb: var(--scroll-thumb-dark);
+        --scroll-track: var(--scroll-track-dark);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-subtle: light-dark(var(--surface-subtle-light), var(--surface-subtle-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --hairline: light-dark(var(--hairline-light), var(--hairline-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --ok-bg: light-dark(var(--ok-bg-light), var(--ok-bg-dark));
+        --warn: light-dark(var(--warn-light), var(--warn-dark));
+        --warn-bg: light-dark(var(--warn-bg-light), var(--warn-bg-dark));
+        --err: light-dark(var(--err-light), var(--err-dark));
+        --err-bg: light-dark(var(--err-bg-light), var(--err-bg-dark));
+        --scroll-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
+        --scroll-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--accent);
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+
+    @supports not (scrollbar-color: auto) {
+      ::-webkit-scrollbar {
+        width: 12px;
+        height: 12px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: var(--scroll-thumb);
+      }
+      ::-webkit-scrollbar-track {
+        background: var(--scroll-track);
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 1rem;
+      line-height: 1.5;
+      background-color: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+
+    :focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .shell {
+      max-width: 68rem;
+      margin-inline: auto;
+      padding-inline: 1.25rem;
+      padding-block: 1.5rem 3rem;
+    }
+
+    header.topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding-block-end: 1.25rem;
+      margin-block-end: 1.5rem;
+      border-block-end: 1px solid var(--hairline);
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 0.875rem;
+    }
+
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 2.75rem;
+      height: 2.75rem;
+      border-radius: 0.875rem;
+      background: var(--accent);
+      color: var(--accent-ink);
+      flex-shrink: 0;
+    }
+
+    .brand-title h1 {
+      margin: 0;
+      font-size: 1.375rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .status-line {
+      margin: 0.2rem 0 0;
+      font-size: 0.875rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.625rem;
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+      font-size: max(1rem, 1em);
+      min-height: 48px;
+      border-radius: 0.75rem;
+    }
+
+    @media (pointer: coarse) {
+      button,
+      input,
+      select,
+      textarea {
+        min-height: 52px;
+      }
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      padding-inline: 1rem;
+      padding-block: 0.5rem;
+      border: 1px solid var(--hairline);
+      background-color: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background-color: var(--surface-subtle);
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.99);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      border-color: transparent;
+    }
+
+    button.primary:hover:not(:disabled) {
+      filter: brightness(1.06);
+      background-color: var(--accent);
+    }
+
+    button.danger {
+      color: var(--err);
+      border-color: var(--hairline);
+    }
+
+    button.compact {
+      padding-inline: 0.75rem;
+      font-size: 0.9375rem;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      background-color: var(--surface-subtle);
+      color: var(--muted);
+    }
+
+    .badge.ready {
+      background-color: var(--ok-bg);
+      color: var(--ok);
+    }
+
+    .badge.warn {
+      background-color: var(--warn-bg);
+      color: var(--warn);
+    }
+
+    .badge.err {
+      background-color: var(--err-bg);
+      color: var(--err);
+    }
+
+    .feedback-banner {
+      padding: 0.875rem 1.125rem;
+      border-radius: 0.875rem;
+      margin-block-end: 1.5rem;
+      background-color: var(--surface);
+      border: 1px solid var(--hairline);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .feedback-banner[hidden] {
+      display: none;
+    }
+
+    .feedback-banner.is-error {
+      background-color: var(--err-bg);
+      border-color: var(--err);
+      color: var(--err);
+    }
+
+    .feedback-banner.is-ok {
+      background-color: var(--ok-bg);
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+
+    section.panel {
+      margin-block-end: 2.25rem;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-block-end: 1rem;
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+
+    .section-sub {
+      margin: 0;
+      font-size: 0.9375rem;
+      color: var(--muted);
+    }
+
+    .card-grid {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 20.5rem), 1fr));
+      gap: 1rem;
+    }
+
+    .card {
+      background-color: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 1.125rem;
+      padding: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    }
+
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .card-top h3 {
+      margin: 0;
+      font-size: 1.0625rem;
+      font-weight: 650;
+      word-break: break-word;
+    }
+
+    .meta-row {
+      margin: 0.25rem 0 0;
+      font-size: 0.875rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.85em;
+      background-color: var(--surface-subtle);
+      padding: 0.12rem 0.4rem;
+      border-radius: 0.375rem;
+    }
+
+    .cmd-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .cmd-buttons button {
+      flex: 1 1 auto;
+    }
+
+    .param-form {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      padding-block-start: 0.75rem;
+      border-block-start: 1px solid var(--hairline);
+    }
+
+    .param-inline {
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+    }
+
+    .param-inline input[type="range"] {
+      flex: 1;
+      min-height: 48px;
+    }
+
+    .param-inline input[type="color"] {
+      width: 3.5rem;
+      padding: 0.25rem;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+    }
+
+    .card-footer {
+      margin-block-start: auto;
+      padding-block-start: 0.75rem;
+      border-block-start: 1px solid var(--hairline);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .empty-box {
+      background-color: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 1.125rem;
+      padding: 2rem 1.5rem;
+      text-align: center;
+    }
+
+    .empty-box p {
+      margin: 0 auto 1rem;
+      max-width: 34rem;
+      color: var(--muted);
+    }
+
+    search.filter-bar {
+      display: block;
+      margin-block-end: 1rem;
+    }
+
+    .filter-form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 0.75rem;
+    }
+
+    .filter-form .field {
+      flex: 1 1 16rem;
+      margin-block-end: 0;
+    }
+
+    details.bg-disclosure {
+      margin-block-start: 1.25rem;
+      background-color: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 1rem;
+      padding: 0.75rem 1rem;
+    }
+
+    details.bg-disclosure summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--muted);
+      padding-block: 0.5rem;
+    }
+
+    details.bg-disclosure[open] summary {
+      margin-block-end: 0.875rem;
+      color: var(--text);
+    }
+
+    /* Forms & deferred validation */
+    .field {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      margin-block-end: 1.25rem;
+    }
+
+    .field label {
+      font-weight: 600;
+      margin-block-end: 0.2rem;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+      margin-block-end: 1rem;
+    }
+
+    .checkbox-row input[type="checkbox"] {
+      width: 1.35rem;
+      height: 1.35rem;
+      min-height: 1.35rem;
+      margin: 0;
+    }
+
+    .checkbox-row label {
+      padding-block: 0.6rem;
+      cursor: pointer;
+    }
+
+    .hint {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-block-end: 0.35rem;
+    }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="search"],
+    input[type="number"],
+    select,
+    textarea {
+      width: 100%;
+      padding: 0.7rem 0.85rem;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--text);
+    }
+
+    .error-msg {
+      display: none;
+      color: var(--err);
+      font-size: 0.875rem;
+      font-weight: 500;
+      margin-block-start: 0.35rem;
+    }
+
+    :is(:user-invalid, .user-invalid-fallback) {
+      border-color: var(--err);
+      background-color: var(--err-bg);
+    }
+
+    :is(:user-invalid, .user-invalid-fallback) + .error-msg {
+      display: block;
+    }
+
+    input:user-valid:not([type="search"]):not([type="range"]):not([type="color"]) {
+      border-color: var(--ok);
+    }
+
+    fieldset {
+      border: 1px solid var(--hairline);
+      border-radius: 0.875rem;
+      padding: 1rem;
+      margin: 0 0 1.25rem;
+    }
+
+    legend {
+      font-weight: 700;
+      padding-inline: 0.4rem;
+    }
+
+    /* Native Modal Dialogs */
+    dialog:modal {
+      overscroll-behavior: contain;
+      max-width: min(40rem, calc(100vw - 2rem));
+      width: 100%;
+      max-height: calc(100dvh - 2rem);
+      border: 1px solid var(--hairline);
+      border-radius: 1.25rem;
+      padding: 1.5rem;
+      background-color: var(--surface);
+      color: var(--text);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    }
+
+    dialog#studio-dialog:modal {
+      max-width: min(48rem, calc(100vw - 2rem));
+    }
+
+    dialog::backdrop {
+      overflow: hidden;
+      overscroll-behavior: contain;
+      background-color: rgba(0, 0, 0, 0.5);
+      backdrop-filter: blur(3px);
+    }
+
+    .dialog-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-block-end: 1rem;
+    }
+
+    .dialog-head h1 {
+      margin: 0;
+      font-size: 1.3rem;
+      line-height: 1.25;
+    }
+
+    .dialog-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0.625rem;
+      margin-block-start: 1.25rem;
+    }
+
+    .char-pills {
+      list-style: none;
+      padding: 0;
+      margin: 0.5rem 0 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .cmd-list {
+      list-style: none;
+      padding: 0;
+      margin: 0 0 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .cmd-row {
+      display: grid;
+      grid-template-columns: 1fr 1.2fr auto;
+      gap: 0.5rem;
+      align-items: start;
+    }
+
+    @media (max-width: 36rem) {
+      .cmd-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    figure.snippet {
+      margin: 0 0 1.25rem;
+    }
+
+    figure.snippet figcaption {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-weight: 600;
+      margin-block-end: 0.4rem;
+    }
+
+    figure.snippet pre {
+      margin: 0;
+      padding: 0.875rem 1rem;
+      border-radius: 0.75rem;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--hairline);
+      overflow-x: auto;
+    }
+
+    figure.snippet pre code {
+      background: transparent;
+      padding: 0;
+      font-size: 0.85rem;
+    }
+
+    .input-with-toggle {
+      display: flex;
+      gap: 0.5rem;
+      align-items: stretch;
+    }
+
+    .input-with-toggle input {
+      flex: 1;
+    }
+
+    footer.foot {
+      margin-block-start: 3rem;
+      padding-block-start: 1.25rem;
+      border-block-start: 1px solid var(--hairline);
+      font-size: 0.875rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"></polyline>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <h1>DieEngs</h1>
+          <p class="status-line" id="bridge-status">Checking Bluetooth adapter…</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" id="btn-open-auth" class="compact">API Key</button>
+        <button type="button" id="btn-open-studio">Custom Device</button>
+        <button type="button" id="btn-scan" class="primary">Scan Nearby</button>
+      </div>
+    </header>
+
+    <main id="main-content">
+      <div id="feedback-banner" class="feedback-banner" role="status" aria-live="polite" hidden></div>
+
+      <section class="panel" aria-labelledby="my-devices-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="my-devices-heading">My Devices</h2>
+            <p class="section-sub">Tap any command to run it through the serialized Bluetooth queue, or copy its Apple Shortcuts link.</p>
+          </div>
+        </div>
+        <div id="devices-container"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="nearby-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="nearby-heading">Nearby Bluetooth Devices</h2>
+            <p class="section-sub" id="scan-summary">Click Scan Nearby to auto-detect SwitchBot, SOMA, shades, desks, LED strips, and custom GATT hardware.</p>
+          </div>
+        </div>
+
+        <search class="filter-bar" id="scan-filter-wrap" hidden>
+          <form id="scan-filter-form" action="." method="GET" aria-labelledby="nearby-heading">
+            <div class="filter-form">
+              <div class="field">
+                <label for="scan-filter-input">Filter nearby devices</label>
+                <input
+                  type="search"
+                  id="scan-filter-input"
+                  name="q"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  enterkeyhint="search"
+                >
+              </div>
+            </div>
+          </form>
+        </search>
+
+        <div id="scan-results"></div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span>DieEngs Local Bluetooth Bridge — zero cloud accounts required.</span>
+      <span id="footer-counts"></span>
+    </footer>
+  </div>
+
+  <!-- 1. One-Tap Plug & Play Setup Dialog -->
+  <dialog id="setup-dialog" closedby="any" aria-labelledby="setup-dialog-title">
+    <div class="dialog-head">
+      <h1 id="setup-dialog-title">Set Up Device</h1>
+      <button type="button" class="compact" data-close-dialog="setup-dialog" aria-label="Close setup dialog">Close</button>
+    </div>
+    <p class="section-sub" id="setup-detected-summary"></p>
+
+    <form id="setup-form" action="/devices" method="POST" aria-labelledby="setup-dialog-title" style="margin-block-start: 1rem;">
+      <div class="field">
+        <label for="setup-name">Device Name (used in URLs and MQTT) *</label>
+        <span id="setup-name-hint" class="hint">Lowercase letters, numbers, underscores, or hyphens (for example coffee_maker).</span>
+        <input
+          type="text"
+          id="setup-name"
+          name="name"
+          required
+          pattern="[a-z0-9][a-z0-9_\-]*"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="next"
+          aria-describedby="setup-name-hint"
+          data-error="setup-name-error"
+          autofocus
+        >
+        <div id="setup-name-error" class="error-msg">
+          <span role="img" aria-label="Error">!</span> Enter a lowercase name starting with a letter or number (for example front_door_buzzer).
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="setup-driver">Driver Profile *</label>
+        <span id="setup-driver-hint" class="hint">Matched automatically from Bluetooth advertisement fingerprint.</span>
+        <select id="setup-driver" name="driver" required aria-describedby="setup-driver-hint"></select>
+      </div>
+
+      <div class="field">
+        <label for="setup-mac">Bluetooth Address *</label>
+        <span id="setup-mac-hint" class="hint">MAC address (AA:BB:CC:DD:EE:FF) or CoreBluetooth UUID.</span>
+        <input
+          type="text"
+          id="setup-mac"
+          name="mac"
+          required
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          aria-describedby="setup-mac-hint"
+          data-error="setup-mac-error"
+        >
+        <div id="setup-mac-error" class="error-msg">
+          <span role="img" aria-label="Error">!</span> Enter a valid Bluetooth MAC address or UUID.
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="setup-desc">Label / Room Note (optional)</label>
+        <input
+          type="text"
+          id="setup-desc"
+          name="description"
+          maxlength="120"
+          enterkeyhint="done"
+        >
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="setup-dialog">Cancel</button>
+        <button type="submit" class="primary" id="setup-submit-btn">Save Device</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 2. Custom Device Studio Dialog (for arbitrary or future BLE hardware) -->
+  <dialog id="studio-dialog" closedby="any" aria-labelledby="studio-dialog-title">
+    <div class="dialog-head">
+      <h1 id="studio-dialog-title">Custom Device Studio</h1>
+      <button type="button" class="compact" data-close-dialog="studio-dialog" aria-label="Close studio dialog">Close</button>
+    </div>
+    <p class="section-sub">Inspect any Bluetooth LE peripheral, test raw hex payloads live, and save a reusable YAML profile without restarting the server.</p>
+
+    <form id="studio-form" action="/drivers/yaml" method="POST" aria-labelledby="studio-dialog-title" style="margin-block-start: 1rem;">
+      <fieldset>
+        <legend>1. Connect and Inspect GATT Services</legend>
+        <div class="field">
+          <label for="studio-mac">Target Bluetooth MAC Address *</label>
+          <span id="studio-mac-hint" class="hint">Format: AA:BB:CC:DD:EE:FF. Click Inspect to list writable GATT characteristics.</span>
+          <div class="input-with-toggle">
+            <input
+              type="text"
+              id="studio-mac"
+              name="mac"
+              required
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="studio-mac-hint"
+              data-error="studio-mac-error"
+              autofocus
+            >
+            <button type="button" id="btn-inspect-gatt">Inspect GATT</button>
+          </div>
+          <div id="studio-mac-error" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Enter the device Bluetooth MAC address first.
+          </div>
+        </div>
+        <div id="gatt-results" role="status" aria-live="polite"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>2. Characteristic and Live Payload Test</legend>
+        <div class="field">
+          <label for="studio-char-uuid">Writable Characteristic UUID *</label>
+          <span id="studio-uuid-hint" class="hint">4-hex short UUID (for example fff3) or full 128-bit UUID.</span>
+          <input
+            type="text"
+            id="studio-char-uuid"
+            name="characteristic_uuid"
+            required
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-describedby="studio-uuid-hint"
+            data-error="studio-uuid-error"
+          >
+          <div id="studio-uuid-error" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Enter a 4-char, 8-char, or 128-bit GATT characteristic UUID.
+          </div>
+        </div>
+
+        <div class="checkbox-row">
+          <input type="checkbox" id="studio-response" name="response">
+          <label for="studio-response">Use GATT Write-With-Response (ATT 0x12)</label>
+        </div>
+
+        <div class="field" style="margin-block-end: 0;">
+          <label for="studio-test-hex">Test Hex Bytes on Hardware</label>
+          <span id="studio-test-hint" class="hint">Even-length hex bytes (for example 570100 or aa0101). Click Send Test Write to verify the device reacts.</span>
+          <div class="input-with-toggle">
+            <input
+              type="text"
+              id="studio-test-hex"
+              name="test_hex"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="studio-test-hint"
+            >
+            <button type="button" id="btn-test-raw">Send Test Write</button>
+            <button type="button" id="btn-add-tested-cmd">Add to Commands</button>
+          </div>
+        </div>
+        <p id="studio-test-status" class="meta-row" role="status" aria-live="polite"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>3. Save Reusable Driver and Device</legend>
+        <div class="field">
+          <label for="studio-driver-id">Profile ID *</label>
+          <span id="studio-id-hint" class="hint">Lowercase letters, numbers, underscores, or hyphens (for example bedroom_fan_ble).</span>
+          <input
+            type="text"
+            id="studio-driver-id"
+            name="driver_id"
+            required
+            pattern="[a-z0-9][a-z0-9_\-]*"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-describedby="studio-id-hint"
+            data-error="studio-id-error"
+          >
+          <div id="studio-id-error" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Enter a lowercase profile ID such as my_ble_relay.
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="studio-driver-name">Display Name *</label>
+          <input type="text" id="studio-driver-name" name="driver_name" required maxlength="80" data-error="studio-dname-error">
+          <div id="studio-dname-error" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Enter a readable display name for this hardware profile.
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="studio-match-prefix">Auto-Match Advertised Name Prefix (optional)</label>
+          <span id="studio-match-hint" class="hint">Future scans matching this BLE name prefix will recognize this model automatically.</span>
+          <input
+            type="text"
+            id="studio-match-prefix"
+            name="match_prefix"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-describedby="studio-match-hint"
+          >
+        </div>
+
+        <div class="field" style="margin-block-end: 0.5rem;">
+          <label>Named Commands *</label>
+          <span class="hint">Define at least one command name (such as press, on, off) and its even-length hex payload.</span>
+          <ul id="studio-cmd-list" class="cmd-list"></ul>
+          <div>
+            <button type="button" id="btn-add-cmd-row" class="compact">+ Add Command Row</button>
+          </div>
+        </div>
+      </fieldset>
+
+      <div id="studio-yaml-preview-wrap" hidden>
+        <figure class="snippet">
+          <figcaption id="studio-yaml-caption">
+            <span>Saved YAML Profile (ready for community PR)</span>
+            <button type="button" class="compact" id="btn-copy-yaml">Copy YAML</button>
+          </figcaption>
+          <pre role="region" aria-labelledby="studio-yaml-caption" tabindex="0"><code id="studio-yaml-code"></code></pre>
+        </figure>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="studio-dialog">Close</button>
+        <button type="submit" class="primary" id="studio-submit-btn">Save Profile &amp; Add Device</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 3. Apple Shortcuts / HTTP / MQTT Integration Dialog -->
+  <dialog id="integrate-dialog" closedby="any" aria-labelledby="integrate-dialog-title">
+    <div class="dialog-head">
+      <h1 id="integrate-dialog-title">Shortcuts &amp; API</h1>
+      <button type="button" class="compact" data-close-dialog="integrate-dialog" aria-label="Close integration dialog">Close</button>
+    </div>
+    <p class="section-sub" id="integrate-subtitle"></p>
+    <div id="integrate-snippets" style="margin-block-start: 1rem;"></div>
+    <div class="dialog-actions">
+      <button type="button" class="primary" data-close-dialog="integrate-dialog">Done</button>
+    </div>
+  </dialog>
+
+  <!-- 4. API Key Authentication Dialog -->
+  <dialog id="auth-dialog" closedby="any" aria-labelledby="auth-dialog-title">
+    <div class="dialog-head">
+      <h1 id="auth-dialog-title">Unlock Bridge API</h1>
+      <button type="button" class="compact" data-close-dialog="auth-dialog" aria-label="Close authentication dialog">Close</button>
+    </div>
+    <p class="section-sub">Enter the <code>DIEENGS_API_KEY</code> configured for this server. It stays in this browser tab session only.</p>
+
+    <form id="auth-form" action="/health" method="POST" aria-labelledby="auth-dialog-title" style="margin-block-start: 1rem;">
+      <div class="field">
+        <label for="auth-token-input">Bearer API Key *</label>
+        <span id="auth-token-hint" class="hint">Paste the token from dieengs.env or docker-compose.yml.</span>
+        <div class="input-with-toggle">
+          <input
+            type="password"
+            id="auth-token-input"
+            name="api_key"
+            required
+            autocomplete="current-password"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-describedby="auth-token-hint"
+            data-error="auth-token-error"
+            autofocus
+          >
+          <button type="button" id="btn-toggle-token" aria-pressed="false" aria-describedby="toggle-token-warn">Show</button>
+        </div>
+        <div id="auth-token-error" class="error-msg">
+          <span role="img" aria-label="Error">!</span> Enter your server API key to continue.
+        </div>
+        <span id="toggle-token-warn" class="visually-hidden">Warning: displays your API key in plain text on screen.</span>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" id="btn-clear-token">Clear Saved Key</button>
+        <button type="submit" class="primary">Unlock</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 5. Confirm Device Removal Dialog -->
+  <dialog id="remove-dialog" closedby="any" aria-labelledby="remove-dialog-title">
+    <div class="dialog-head">
+      <h1 id="remove-dialog-title">Remove Device?</h1>
+      <button type="button" class="compact" data-close-dialog="remove-dialog" aria-label="Close confirmation dialog">Close</button>
+    </div>
+    <p id="remove-dialog-desc" class="section-sub"></p>
+    <form method="dialog" id="remove-form" aria-labelledby="remove-dialog-title">
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="delete" class="danger">Remove Device</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const TOKEN_STORAGE_KEY = "dieengs_bearer_token";
+      const state = {
+        health: null,
+        drivers: [],
+        driverMap: new Map(),
+        devices: {},
+        scannedDevices: [],
+        filterQuery: "",
+        pendingRemoveName: "",
+      };
+
+      // --- Light-dismiss fallback for browsers without <dialog closedby> ---
+      if (!("closedBy" in HTMLDialogElement.prototype)) {
+        const isOutsideRect = (event, dialog) => {
+          const rect = dialog.getBoundingClientRect();
+          return (
+            event.clientX < rect.left ||
+            event.clientX > rect.right ||
+            event.clientY < rect.top ||
+            event.clientY > rect.bottom
+          );
+        };
+        for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+          let pressedOutside = false;
+          dialog.addEventListener("pointerdown", (e) => {
+            pressedOutside = e.target === dialog && isOutsideRect(e, dialog);
+          });
+          dialog.addEventListener("click", (e) => {
+            if (e.target !== dialog) return;
+            if (pressedOutside && isOutsideRect(e, dialog)) {
+              dialog.close();
+            }
+          });
+        }
+      }
+
+      // Reset dialog.returnValue on close so Esc dismissals never leak stale button values
+      for (const dialog of document.querySelectorAll("dialog")) {
+        dialog.addEventListener("close", () => {
+          const val = dialog.returnValue;
+          dialog.returnValue = "";
+          if (dialog.id === "remove-dialog" && val === "delete" && state.pendingRemoveName) {
+            const target = state.pendingRemoveName;
+            state.pendingRemoveName = "";
+            void performRemoveDevice(target);
+          }
+        });
+      }
+
+      for (const closeBtn of document.querySelectorAll("[data-close-dialog]")) {
+        closeBtn.addEventListener("click", () => {
+          const dlg = document.getElementById(closeBtn.getAttribute("data-close-dialog"));
+          if (dlg) dlg.close();
+        });
+      }
+
+      // --- Deferred Validation ARIA Sync + Fallback ---
+      const linkError = (el, shown) => {
+        const errorId = el.dataset ? el.dataset.error : "";
+        if (!errorId) return;
+        const ids = (el.getAttribute("aria-describedby") || "")
+          .split(/\s+/)
+          .filter((id) => id && id !== errorId);
+        if (shown) ids.push(errorId);
+        if (ids.length) el.setAttribute("aria-describedby", ids.join(" "));
+        else el.removeAttribute("aria-describedby");
+      };
+
+      const announcer = document.createElement("div");
+      announcer.setAttribute("aria-live", "polite");
+      announcer.classList.add("visually-hidden");
+      document.body.append(announcer);
+      let announceTimer;
+      let announcedField;
+
+      const spokenText = (node) => {
+        const copy = node.cloneNode(true);
+        copy.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+        copy.querySelectorAll('[role="img"][aria-label]').forEach((n) => {
+          n.replaceWith(`${n.getAttribute("aria-label")}: `);
+        });
+        return (copy.textContent || "").replace(/\s+/g, " ").trim();
+      };
+
+      const announceError = (el) => {
+        const error = document.getElementById(el.dataset.error);
+        if (!error) return;
+        const label = el.labels && el.labels[0] ? `${spokenText(el.labels[0])}: ` : "";
+        clearTimeout(announceTimer);
+        announcer.textContent = "";
+        announcedField = el;
+        announceTimer = setTimeout(() => {
+          announcer.textContent = label + spokenText(error);
+        }, 500);
+      };
+
+      const supportsUserInvalid = CSS.supports("selector(:user-invalid)");
+      const flagged = new WeakSet();
+      const announced = new WeakSet();
+      const fallbackDirty = new WeakMap();
+
+      const syncAria = (el, announce = false) => {
+        if (!el || !el.matches || !el.matches("input, select, textarea")) return;
+        let invalid = false;
+        if (supportsUserInvalid) {
+          invalid = el.matches(":user-invalid");
+        } else {
+          const d = fallbackDirty.get(el);
+          invalid = Boolean(d && d.hasInteracted && d.hasBlurred && !el.validity.valid);
+          el.classList.toggle("user-invalid-fallback", invalid);
+        }
+        if (invalid) {
+          if (announce && !announced.has(el)) {
+            announceError(el);
+            announced.add(el);
+          }
+          el.setAttribute("aria-invalid", "true");
+          linkError(el, true);
+          flagged.add(el);
+        } else if (flagged.has(el) || el.getAttribute("aria-invalid") !== "true") {
+          el.setAttribute("aria-invalid", "false");
+          linkError(el, false);
+          flagged.delete(el);
+          announced.delete(el);
+          if (announcedField === el) {
+            clearTimeout(announceTimer);
+            announcer.textContent = "";
+          }
+        }
+      };
+
+      document.querySelectorAll("input, select, textarea").forEach((el) => syncAria(el));
+
+      document.addEventListener("blur", (e) => {
+        if (!supportsUserInvalid && e.target && e.target.checkValidity) {
+          const st = fallbackDirty.get(e.target) || { hasInteracted: false, hasBlurred: false };
+          st.hasBlurred = true;
+          fallbackDirty.set(e.target, st);
+        }
+        syncAria(e.target, true);
+      }, true);
+
+      document.addEventListener("input", (e) => {
+        if (!supportsUserInvalid && e.target && e.target.checkValidity) {
+          const st = fallbackDirty.get(e.target) || { hasInteracted: false, hasBlurred: false };
+          st.hasInteracted = true;
+          fallbackDirty.set(e.target, st);
+        }
+        if (e.target && e.target.hasAttribute && e.target.hasAttribute("aria-invalid")) {
+          syncAria(e.target);
+        }
+      });
+
+      document.addEventListener("change", (e) => syncAria(e.target, true), true);
+
+      document.addEventListener("invalid", (e) => {
+        if (!supportsUserInvalid && e.target) {
+          fallbackDirty.set(e.target, { hasInteracted: true, hasBlurred: true });
+        }
+        announced.add(e.target);
+        syncAria(e.target);
+      }, true);
+
+      document.addEventListener("reset", (e) => {
+        setTimeout(() => {
+          [...(e.target.elements || [])].forEach((el) => {
+            fallbackDirty.delete(el);
+            syncAria(el);
+          });
+        });
+      }, true);
+
+      // --- Helpers ---
+      const el = (tag, attrs = {}, children = []) => {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (v === null || v === undefined) continue;
+          if (k === "className") node.className = v;
+          else if (k === "textContent") node.textContent = v;
+          else node.setAttribute(k, String(v));
+        }
+        for (const child of children) {
+          if (child === null || child === undefined) continue;
+          node.append(typeof child === "string" ? document.createTextNode(child) : child);
+        }
+        return node;
+      };
+
+      const getToken = () => sessionStorage.getItem(TOKEN_STORAGE_KEY) || "";
+      const setToken = (val) => {
+        if (val) sessionStorage.setItem(TOKEN_STORAGE_KEY, val);
+        else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      };
+
+      const showBanner = (message, kind = "info") => {
+        const banner = document.getElementById("feedback-banner");
+        banner.className = "feedback-banner";
+        if (kind === "error") banner.classList.add("is-error");
+        if (kind === "ok") banner.classList.add("is-ok");
+        banner.textContent = message;
+        banner.hidden = false;
+      };
+
+      const apiFetch = async (path, options = {}) => {
+        const headers = new Headers(options.headers || {});
+        const token = getToken();
+        if (token) headers.set("Authorization", `Bearer ${token}`);
+        if (options.body && !headers.has("Content-Type")) {
+          headers.set("Content-Type", "application/json");
+        }
+        const resp = await fetch(path, { ...options, headers });
+        if (resp.status === 401) {
+          document.getElementById("auth-dialog").showModal();
+          throw new Error("API key required. Enter DIEENGS_API_KEY to unlock.");
+        }
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          const detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data);
+          throw new Error(detail || `Request failed (${resp.status})`);
+        }
+        return data;
+      };
+
+      const slugify = (raw) => {
+        const cleaned = String(raw || "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_+|_+$/g, "");
+        if (!cleaned) return "custom_ble_device";
+        return /^[a-z0-9]/.test(cleaned) ? cleaned : `dev_${cleaned}`;
+      };
+
+      const hexToRgb = (hexColor) => {
+        const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hexColor || "");
+        if (!m) return { r: 255, g: 255, b: 255 };
+        return { r: parseInt(m[1], 16), g: parseInt(m[2], 16), b: parseInt(m[3], 16) };
+      };
+
+      // --- Render Header & Health ---
+      const renderHealth = () => {
+        const statusEl = document.getElementById("bridge-status");
+        const footCounts = document.getElementById("footer-counts");
+        const authBtn = document.getElementById("btn-open-auth");
+        statusEl.replaceChildren();
+
+        if (!state.health) {
+          statusEl.textContent = "Bridge unreachable";
+          return;
+        }
+        const h = state.health;
+        const dbusBadge = el("span", {
+          className: h.dbus_ready ? "badge ready" : "badge warn",
+          textContent: h.dbus_ready ? "Bluetooth Ready" : "Adapter Offline (D-Bus)",
+        });
+        statusEl.append(dbusBadge);
+
+        if (h.mqtt_enabled) {
+          statusEl.append(
+            el("span", {
+              className: h.mqtt_connected ? "badge ready" : "badge warn",
+              textContent: h.mqtt_connected ? "MQTT Connected" : "MQTT Reconnecting",
+            })
+          );
+        }
+
+        if (h.auth_required) {
+          authBtn.textContent = getToken() ? "API Key (Unlocked)" : "Unlock API Key";
+        } else {
+          authBtn.textContent = "API Key (Open)";
+        }
+
+        footCounts.textContent = `${state.drivers.length} active drivers · ${h.catalog_signatures || 50}+ ecosystem signatures`;
+      };
+
+      // --- Render Configured Devices ---
+      const buildCommandControls = (deviceName, driverMeta) => {
+        const wrap = el("div", { style: "display:flex;flex-direction:column;gap:0.75rem;" });
+        if (!driverMeta || !driverMeta.commands) return wrap;
+
+        const staticRow = el("div", { className: "cmd-buttons" });
+        const paramForms = [];
+
+        for (const [cmdName, cmdDesc] of Object.entries(driverMeta.commands)) {
+          const params = cmdDesc.params || {};
+          const paramKeys = Object.keys(params);
+
+          if (paramKeys.length === 0) {
+            const btn = el("button", {
+              type: "button",
+              textContent: cmdName.replace(/_/g, " "),
+            });
+            btn.addEventListener("click", async () => {
+              btn.disabled = true;
+              try {
+                const res = await apiFetch(`/devices/${encodeURIComponent(deviceName)}/${encodeURIComponent(cmdName)}`, {
+                  method: "POST",
+                });
+                showBanner(
+                  `Sent '${cmdName}' to ${deviceName} in ${Math.round(res.duration_ms)} ms (payload ${res.payloads_hex.join(", ")}).`,
+                  "ok"
+                );
+              } catch (err) {
+                showBanner(err.message, "error");
+              } finally {
+                btn.disabled = false;
+              }
+            });
+            staticRow.append(btn);
+            continue;
+          }
+
+          // RGB Color Picker shortcut when params are r, g, b
+          if (
+            paramKeys.length === 3 &&
+            paramKeys.includes("r") &&
+            paramKeys.includes("g") &&
+            paramKeys.includes("b")
+          ) {
+            const colorId = `color-${deviceName}-${cmdName}`;
+            const colorInput = el("input", {
+              type: "color",
+              id: colorId,
+              name: "rgb",
+              value: "#4da3ff",
+            });
+            const submitBtn = el("button", { type: "submit", className: "compact", textContent: `Set ${cmdName}` });
+            const form = el(
+              "form",
+              { className: "param-form", action: `/devices/${deviceName}/${cmdName}`, method: "POST" },
+              [
+                el("label", { for: colorId, textContent: `${cmdName} (RGB)` }),
+                el("div", { className: "param-inline" }, [colorInput, submitBtn]),
+              ]
+            );
+            form.addEventListener("submit", async (e) => {
+              e.preventDefault();
+              submitBtn.disabled = true;
+              try {
+                const rgb = hexToRgb(colorInput.value);
+                const res = await apiFetch(`/devices/${encodeURIComponent(deviceName)}/${encodeURIComponent(cmdName)}`, {
+                  method: "POST",
+                  body: JSON.stringify(rgb),
+                });
+                showBanner(`Updated ${deviceName} ${cmdName} in ${Math.round(res.duration_ms)} ms.`, "ok");
+              } catch (err) {
+                showBanner(err.message, "error");
+              } finally {
+                submitBtn.disabled = false;
+              }
+            });
+            paramForms.push(form);
+            continue;
+          }
+
+          // Single bounded numeric slider (brightness, position, level)
+          if (
+            paramKeys.length === 1 &&
+            (params[paramKeys[0]].type === "int" || params[paramKeys[0]].type === "float") &&
+            params[paramKeys[0]].min !== null &&
+            params[paramKeys[0]].max !== null
+          ) {
+            const pKey = paramKeys[0];
+            const pSpec = params[pKey];
+            const rangeId = `range-${deviceName}-${cmdName}-${pKey}`;
+            const initVal = pSpec.default !== null && pSpec.default !== undefined ? pSpec.default : Math.round((pSpec.min + pSpec.max) / 2);
+            const outputEl = el("output", { for: rangeId, textContent: String(initVal), style: "min-width:2.5rem;text-align:right;font-weight:600;" });
+            const rangeInput = el("input", {
+              type: "range",
+              id: rangeId,
+              name: pKey,
+              min: pSpec.min,
+              max: pSpec.max,
+              step: pSpec.type === "float" ? "0.5" : "1",
+              value: initVal,
+            });
+            rangeInput.addEventListener("input", () => {
+              outputEl.textContent = rangeInput.value;
+            });
+            const submitBtn = el("button", { type: "submit", className: "compact", textContent: "Apply" });
+            const form = el(
+              "form",
+              { className: "param-form", action: `/devices/${deviceName}/${cmdName}`, method: "POST" },
+              [
+                el("label", { for: rangeId, textContent: `${cmdName} (${pSpec.min}–${pSpec.max})` }),
+                el("div", { className: "param-inline" }, [rangeInput, outputEl, submitBtn]),
+              ]
+            );
+            form.addEventListener("submit", async (e) => {
+              e.preventDefault();
+              submitBtn.disabled = true;
+              try {
+                const val = pSpec.type === "float" ? parseFloat(rangeInput.value) : parseInt(rangeInput.value, 10);
+                const res = await apiFetch(`/devices/${encodeURIComponent(deviceName)}/${encodeURIComponent(cmdName)}`, {
+                  method: "POST",
+                  body: JSON.stringify({ [pKey]: val }),
+                });
+                showBanner(`Set ${deviceName} ${cmdName}=${val} in ${Math.round(res.duration_ms)} ms.`, "ok");
+              } catch (err) {
+                showBanner(err.message, "error");
+              } finally {
+                submitBtn.disabled = false;
+              }
+            });
+            paramForms.push(form);
+            continue;
+          }
+
+          // Generic multi-parameter form
+          const genericForm = el("form", {
+            className: "param-form",
+            action: `/devices/${deviceName}/${cmdName}`,
+            method: "POST",
+          });
+          const inputs = {};
+          for (const [pKey, pSpec] of Object.entries(params)) {
+            const fId = `param-${deviceName}-${cmdName}-${pKey}`;
+            if (pSpec.choices && pSpec.choices.length) {
+              const sel = el("select", { id: fId, name: pKey });
+              for (const ch of pSpec.choices) {
+                sel.append(el("option", { value: ch, textContent: ch }));
+              }
+              inputs[pKey] = () => sel.value;
+              genericForm.append(el("label", { for: fId, textContent: `${cmdName}: ${pKey}` }), sel);
+            } else {
+              const inp = el("input", {
+                type: "text",
+                id: fId,
+                name: pKey,
+                value: pSpec.default !== null && pSpec.default !== undefined ? String(pSpec.default) : "",
+                autocorrect: "off",
+                autocapitalize: "none",
+                spellcheck: "false",
+              });
+              inputs[pKey] = () => (pSpec.type === "int" ? parseInt(inp.value, 10) : inp.value);
+              genericForm.append(el("label", { for: fId, textContent: `${cmdName}: ${pKey}` }), inp);
+            }
+          }
+          const runBtn = el("button", { type: "submit", className: "compact", textContent: `Run ${cmdName}` });
+          genericForm.append(runBtn);
+          genericForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            runBtn.disabled = true;
+            try {
+              const bodyObj = {};
+              for (const [k, getter] of Object.entries(inputs)) bodyObj[k] = getter();
+              const res = await apiFetch(`/devices/${encodeURIComponent(deviceName)}/${encodeURIComponent(cmdName)}`, {
+                method: "POST",
+                body: JSON.stringify(bodyObj),
+              });
+              showBanner(`Executed ${cmdName} on ${deviceName} (${Math.round(res.duration_ms)} ms).`, "ok");
+            } catch (err) {
+              showBanner(err.message, "error");
+            } finally {
+              runBtn.disabled = false;
+            }
+          });
+          paramForms.push(genericForm);
+        }
+
+        if (staticRow.childElementCount > 0) wrap.append(staticRow);
+        for (const pf of paramForms) wrap.append(pf);
+        return wrap;
+      };
+
+      const renderDevices = () => {
+        const container = document.getElementById("devices-container");
+        container.replaceChildren();
+        const entries = Object.entries(state.devices);
+
+        if (entries.length === 0) {
+          const scanTrigger = el("button", {
+            type: "button",
+            className: "primary",
+            textContent: "Scan Nearby Devices",
+          });
+          scanTrigger.addEventListener("click", () => void runScan());
+          container.append(
+            el("div", { className: "empty-box" }, [
+              el("p", {
+                textContent:
+                  "No Bluetooth devices saved yet. Put your SwitchBot, shade motor, desk, or LED controller nearby and scan to add it in one tap.",
+              }),
+              scanTrigger,
+            ])
+          );
+          return;
+        }
+
+        const grid = el("ul", { className: "card-grid" });
+        for (const [name, entry] of entries) {
+          const driverMeta = state.driverMap.get(entry.driver);
+          const apiBtn = el("button", {
+            type: "button",
+            className: "compact",
+            textContent: "Shortcuts & API",
+          });
+          apiBtn.addEventListener("click", () => openIntegrationDialog(name, entry, driverMeta));
+
+          const delBtn = el("button", {
+            type: "button",
+            className: "compact danger",
+            textContent: "Remove",
+          });
+          delBtn.addEventListener("click", () => {
+            state.pendingRemoveName = name;
+            document.getElementById("remove-dialog-desc").textContent =
+              `Remove '${name}' (${entry.mac}) from devices.yaml?`;
+            document.getElementById("remove-dialog").showModal();
+          });
+
+          const card = el("li", { className: "card" }, [
+            el("div", { className: "card-top" }, [
+              el("div", {}, [
+                el("h3", { textContent: name }),
+                el("p", { className: "meta-row" }, [
+                  el("code", { textContent: entry.mac }),
+                  entry.description ? el("span", { textContent: `· ${entry.description}` }) : null,
+                ]),
+              ]),
+              el("span", {
+                className: "badge ready",
+                textContent: driverMeta ? driverMeta.name : entry.driver,
+              }),
+            ]),
+            buildCommandControls(name, driverMeta),
+            el("div", { className: "card-footer" }, [apiBtn, delBtn]),
+          ]);
+          grid.append(card);
+        }
+        container.append(grid);
+      };
+
+      const performRemoveDevice = async (deviceName) => {
+        try {
+          await apiFetch(`/devices/${encodeURIComponent(deviceName)}`, { method: "DELETE" });
+          showBanner(`Removed '${deviceName}'.`, "ok");
+          await loadCoreData();
+          renderScanResults();
+        } catch (err) {
+          showBanner(err.message, "error");
+        }
+      };
+
+      // --- Integration Snippets Modal ---
+      const makeSnippetBlock = (idPrefix, title, codeText) => {
+        const capId = `${idPrefix}-caption`;
+        const copyBtn = el("button", { type: "button", className: "compact", textContent: "Copy" });
+        copyBtn.addEventListener("click", async () => {
+          await navigator.clipboard.writeText(codeText);
+          copyBtn.textContent = "Copied";
+          setTimeout(() => {
+            copyBtn.textContent = "Copy";
+          }, 1500);
+        });
+        return el("figure", { className: "snippet" }, [
+          el("figcaption", { id: capId }, [el("span", { textContent: title }), copyBtn]),
+          el("pre", { role: "region", "aria-labelledby": capId, tabindex: "0" }, [
+            el("code", { textContent: codeText }),
+          ]),
+        ]);
+      };
+
+      const openIntegrationDialog = (name, entry, driverMeta) => {
+        const origin = window.location.origin;
+        const cmds = driverMeta ? Object.keys(driverMeta.commands) : ["press"];
+        const sampleCmd = cmds[0] || "press";
+        const url = `${origin}/devices/${name}/${sampleCmd}`;
+        const authRequired = Boolean(state.health && state.health.auth_required);
+
+        document.getElementById("integrate-subtitle").textContent =
+          `Trigger '${name}' from Apple Shortcuts (iPhone, Watch, Mac, Siri), curl, Home Assistant, or MQTT.`;
+
+        const wrap = document.getElementById("integrate-snippets");
+        wrap.replaceChildren();
+
+        const shortcutsSteps = [
+          `1. Open Apple Shortcuts -> New Shortcut -> Add Action -> "Get Contents of URL"`,
+          `2. URL: ${url}`,
+          `3. Method: POST`,
+          authRequired
+            ? `4. Headers -> Add "Authorization" : "Bearer <YOUR_DIEENGS_API_KEY>"`
+            : `4. No headers needed (local network mode)`,
+        ].join("\n");
+
+        const curlLines = [`curl -X POST "${url}"`];
+        if (authRequired) curlLines.push(`  -H "Authorization: Bearer $DIEENGS_API_KEY"`);
+
+        const mqttLines = [
+          `Topic:   dieengs/${name}/set`,
+          `Payload: ${sampleCmd}`,
+          `Result:  dieengs/${name}/result`,
+        ].join("\n");
+
+        wrap.append(
+          makeSnippetBlock("snip-shortcuts", "Apple Shortcuts / Siri Setup", shortcutsSteps),
+          makeSnippetBlock("snip-curl", "HTTP Command (curl)", curlLines.join(" \\\n")),
+          makeSnippetBlock("snip-mqtt", "MQTT Topic & Payload", mqttLines)
+        );
+
+        document.getElementById("integrate-dialog").showModal();
+      };
+
+      // --- Scan & Auto-Fingerprinting UI ---
+      const makeScannedCard = (item) => {
+        const fp = item.fingerprint;
+        let badgeClass = "badge";
+        let badgeLabel = "Unknown BLE";
+        if (fp.support === "ready") {
+          badgeClass = "badge ready";
+          badgeLabel = "Plug & Play";
+        } else if (fp.support === "customizable") {
+          badgeClass = "badge";
+          badgeLabel = "Customizable GATT";
+        } else if (fp.support === "encrypted") {
+          badgeClass = "badge warn";
+          badgeLabel = "Encrypted Protocol";
+        } else if (fp.support === "passive") {
+          badgeClass = "badge";
+          badgeLabel = "Broadcast Sensor";
+        } else if (fp.support === "personal") {
+          badgeClass = "badge";
+          badgeLabel = "Personal Device";
+        }
+
+        const actionRow = el("div", { className: "card-footer" });
+        if (fp.already_registered) {
+          actionRow.append(
+            el("span", {
+              className: "badge ready",
+              textContent: `Saved as ${fp.already_registered}`,
+            })
+          );
+        } else if (fp.support === "ready" && fp.suggested_driver) {
+          const setupBtn = el("button", {
+            type: "button",
+            className: "primary compact",
+            textContent: "Set Up in 1 Tap",
+          });
+          setupBtn.addEventListener("click", () => openSetupDialog(item));
+          actionRow.append(setupBtn);
+        }
+
+        const studioBtn = el("button", {
+          type: "button",
+          className: "compact",
+          textContent: fp.support === "ready" ? "Inspect GATT" : "Inspect & Build Driver",
+        });
+        studioBtn.addEventListener("click", () => openStudioDialog(item));
+        actionRow.append(studioBtn);
+
+        const titleText =
+          fp.brand && fp.brand !== "Unknown" && fp.brand !== "Unnamed Beacon"
+            ? `${fp.brand} · ${fp.product}`
+            : item.name || fp.product;
+
+        return el("li", { className: "card" }, [
+          el("div", { className: "card-top" }, [
+            el("div", {}, [
+              el("h3", { textContent: titleText }),
+              el("p", { className: "meta-row" }, [
+                el("code", { textContent: item.mac }),
+                item.name ? el("span", { textContent: `· "${item.name}"` }) : null,
+                item.rssi !== null && item.rssi !== undefined
+                  ? el("span", { textContent: `· ${item.rssi} dBm` })
+                  : null,
+              ]),
+            ]),
+            el("span", { className: badgeClass, textContent: badgeLabel }),
+          ]),
+          el("p", { className: "section-sub", textContent: fp.note || "" }),
+          actionRow,
+        ]);
+      };
+
+      const renderScanResults = () => {
+        const wrap = document.getElementById("scan-results");
+        const filterWrap = document.getElementById("scan-filter-wrap");
+        wrap.replaceChildren();
+
+        if (state.scannedDevices.length === 0) {
+          filterWrap.hidden = true;
+          return;
+        }
+        filterWrap.hidden = false;
+
+        const q = state.filterQuery.trim().toLowerCase();
+        const filtered = state.scannedDevices.filter((d) => {
+          if (!q) return true;
+          const hay = [
+            d.mac,
+            d.name || "",
+            d.fingerprint.brand || "",
+            d.fingerprint.product || "",
+            d.fingerprint.note || "",
+          ]
+            .join(" ")
+            .toLowerCase();
+          return hay.includes(q);
+        });
+
+        const foreground = filtered.filter((d) => !d.fingerprint.is_background);
+        const background = filtered.filter((d) => d.fingerprint.is_background);
+
+        if (foreground.length > 0) {
+          const fgGrid = el("ul", { className: "card-grid" });
+          for (const item of foreground) fgGrid.append(makeScannedCard(item));
+          wrap.append(fgGrid);
+        } else {
+          wrap.append(
+            el("div", { className: "empty-box" }, [
+              el("p", {
+                textContent: q
+                  ? "No smart devices matched your filter."
+                  : "No smart-home actuators advertised in this scan window. Wake your device or check background devices below.",
+              }),
+            ])
+          );
+        }
+
+        if (background.length > 0) {
+          const bgGrid = el("ul", { className: "card-grid" });
+          for (const item of background) bgGrid.append(makeScannedCard(item));
+          const disclosure = el("details", { className: "bg-disclosure" }, [
+            el("summary", {
+              textContent: `Background phones, computers, and unnamed beacons (${background.length})`,
+            }),
+            bgGrid,
+          ]);
+          wrap.append(disclosure);
+        }
+      };
+
+      const runScan = async () => {
+        const btn = document.getElementById("btn-scan");
+        const summary = document.getElementById("scan-summary");
+        btn.disabled = true;
+        btn.textContent = "Scanning (5s)…";
+        summary.textContent = "Listening for Bluetooth LE advertisements…";
+        try {
+          const res = await apiFetch("/scan?timeout=5");
+          state.scannedDevices = res.devices || [];
+          const readyCount = state.scannedDevices.filter((d) => d.fingerprint.support === "ready").length;
+          summary.textContent = `Found ${res.count} Bluetooth signal(s) in ${Math.round(res.duration_ms)} ms (${readyCount} Plug & Play ready).`;
+          renderScanResults();
+        } catch (err) {
+          summary.textContent = "Scan could not complete.";
+          showBanner(err.message, "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Scan Nearby";
+        }
+      };
+
+      // --- One-Tap Setup Dialog ---
+      const populateDriverSelect = (selectedId) => {
+        const sel = document.getElementById("setup-driver");
+        sel.replaceChildren();
+        for (const drv of state.drivers) {
+          const opt = el("option", {
+            value: drv.id,
+            textContent: `${drv.name} (${drv.id})`,
+          });
+          if (drv.id === selectedId) opt.selected = true;
+          sel.append(opt);
+        }
+      };
+
+      const openSetupDialog = (item) => {
+        const fp = item.fingerprint;
+        populateDriverSelect(fp.suggested_driver || (state.drivers[0] && state.drivers[0].id));
+        document.getElementById("setup-detected-summary").textContent =
+          `Detected ${fp.brand} ${fp.product} (${item.mac}). Confirm a name to save it immediately.`;
+        document.getElementById("setup-name").value = fp.suggested_name || slugify(fp.product);
+        document.getElementById("setup-mac").value = item.mac;
+        document.getElementById("setup-desc").value = `${fp.brand} ${fp.product}`.trim();
+        document.getElementById("setup-dialog").showModal();
+      };
+
+      document.getElementById("setup-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        if (!form.checkValidity()) {
+          const firstInvalid = form.querySelector(":invalid");
+          if (firstInvalid) firstInvalid.focus();
+          return;
+        }
+        const submitBtn = document.getElementById("setup-submit-btn");
+        submitBtn.disabled = true;
+        try {
+          const payload = {
+            name: document.getElementById("setup-name").value.trim(),
+            driver: document.getElementById("setup-driver").value,
+            mac: document.getElementById("setup-mac").value.trim(),
+            description: document.getElementById("setup-desc").value.trim(),
+          };
+          const saved = await apiFetch("/devices", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          document.getElementById("setup-dialog").close();
+          showBanner(`Added '${saved.name}' — ready to control right below.`, "ok");
+          await loadCoreData();
+          for (const dev of state.scannedDevices) {
+            if (dev.mac.toUpperCase() === saved.device.mac.toUpperCase()) {
+              dev.fingerprint.already_registered = saved.name;
+            }
+          }
+          renderScanResults();
+        } catch (err) {
+          showBanner(err.message, "error");
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+
+      // --- Custom Device Studio ---
+      let cmdRowCounter = 0;
+      const addStudioCommandRow = (cmdName = "", hexVal = "") => {
+        cmdRowCounter += 1;
+        const cId = `studio-cmd-name-${cmdRowCounter}`;
+        const hId = `studio-cmd-hex-${cmdRowCounter}`;
+        const cErr = `studio-cmd-name-err-${cmdRowCounter}`;
+        const hErr = `studio-cmd-hex-err-${cmdRowCounter}`;
+
+        const nameInput = el("input", {
+          type: "text",
+          id: cId,
+          name: `cmd_name_${cmdRowCounter}`,
+          value: cmdName,
+          required: "",
+          pattern: "[a-z0-9][a-z0-9_\\-]*",
+          autocorrect: "off",
+          autocapitalize: "none",
+          spellcheck: "false",
+          "data-error": cErr,
+        });
+        const hexInput = el("input", {
+          type: "text",
+          id: hId,
+          name: `cmd_hex_${cmdRowCounter}`,
+          value: hexVal,
+          required: "",
+          pattern: "([0-9a-fA-F]{2}\\s*)+",
+          autocorrect: "off",
+          autocapitalize: "none",
+          spellcheck: "false",
+          "data-error": hErr,
+        });
+        syncAria(nameInput);
+        syncAria(hexInput);
+
+        const removeBtn = el("button", {
+          type: "button",
+          className: "compact danger",
+          textContent: "Remove",
+          "aria-label": "Remove command row",
+        });
+
+        const row = el("li", { className: "cmd-row", "data-cmd-row": "1" }, [
+          el("div", {}, [
+            el("label", { for: cId, className: "visually-hidden", textContent: "Command Name" }),
+            nameInput,
+            el("div", { id: cErr, className: "error-msg" }, [
+              el("span", { role: "img", "aria-label": "Error", textContent: "!" }),
+              " Lowercase command slug (for example press or on).",
+            ]),
+          ]),
+          el("div", {}, [
+            el("label", { for: hId, className: "visually-hidden", textContent: "Hex Payload" }),
+            hexInput,
+            el("div", { id: hErr, className: "error-msg" }, [
+              el("span", { role: "img", "aria-label": "Error", textContent: "!" }),
+              " Even-length hex bytes (for example 570100).",
+            ]),
+          ]),
+          removeBtn,
+        ]);
+
+        removeBtn.addEventListener("click", () => {
+          if (document.querySelectorAll("#studio-cmd-list [data-cmd-row]").length > 1) {
+            row.remove();
+          }
+        });
+        document.getElementById("studio-cmd-list").append(row);
+      };
+
+      const openStudioDialog = (scannedItem = null) => {
+        document.getElementById("gatt-results").replaceChildren();
+        document.getElementById("studio-test-status").textContent = "";
+        document.getElementById("studio-yaml-preview-wrap").hidden = true;
+        document.getElementById("studio-cmd-list").replaceChildren();
+
+        if (scannedItem) {
+          document.getElementById("studio-mac").value = scannedItem.mac || "";
+          const baseTitle = scannedItem.name || scannedItem.fingerprint.product || "Custom BLE Device";
+          document.getElementById("studio-driver-name").value = baseTitle;
+          document.getElementById("studio-driver-id").value = slugify(baseTitle);
+          document.getElementById("studio-match-prefix").value = scannedItem.name || "";
+        } else {
+          document.getElementById("studio-mac").value = "";
+          document.getElementById("studio-driver-name").value = "";
+          document.getElementById("studio-driver-id").value = "";
+          document.getElementById("studio-match-prefix").value = "";
+        }
+        document.getElementById("studio-char-uuid").value = "";
+        document.getElementById("studio-test-hex").value = "";
+        addStudioCommandRow("press", "");
+
+        document.getElementById("studio-dialog").showModal();
+      };
+
+      document.getElementById("btn-open-studio").addEventListener("click", () => openStudioDialog(null));
+      document.getElementById("btn-add-cmd-row").addEventListener("click", () => addStudioCommandRow("", ""));
+
+      document.getElementById("btn-inspect-gatt").addEventListener("click", async () => {
+        const macInput = document.getElementById("studio-mac");
+        const mac = macInput.value.trim();
+        if (!mac) {
+          macInput.focus();
+          return;
+        }
+        const btn = document.getElementById("btn-inspect-gatt");
+        const out = document.getElementById("gatt-results");
+        btn.disabled = true;
+        btn.textContent = "Connecting…";
+        out.replaceChildren(el("p", { className: "meta-row", textContent: `Connecting to ${mac} via BlueZ…` }));
+
+        try {
+          const info = await apiFetch(`/explore/${encodeURIComponent(mac)}`);
+          out.replaceChildren();
+          const writable = info.writable_characteristics || [];
+          if (writable.length === 0) {
+            out.append(
+              el("p", {
+                className: "meta-row",
+                textContent: `Connected in ${Math.round(info.duration_ms)} ms, but no writable GATT characteristics were reported.`,
+              })
+            );
+            return;
+          }
+          out.append(
+            el("p", {
+              className: "meta-row",
+              textContent: `Found ${writable.length} writable characteristic(s) in ${Math.round(info.duration_ms)} ms — tap one to select:`,
+            })
+          );
+          const list = el("ul", { className: "char-pills" });
+          for (const ch of writable) {
+            const props = ch.properties || [];
+            const prefersResp = props.includes("write") && !props.includes("write-without-response");
+            const pill = el("button", {
+              type: "button",
+              className: "compact",
+              textContent: `${ch.uuid} (${props.join(", ")})`,
+            });
+            pill.addEventListener("click", () => {
+              document.getElementById("studio-char-uuid").value = ch.uuid;
+              document.getElementById("studio-response").checked = prefersResp;
+              syncAria(document.getElementById("studio-char-uuid"));
+            });
+            list.append(el("li", {}, [pill]));
+          }
+          out.append(list);
+          // Pre-select the first writable characteristic automatically
+          if (!document.getElementById("studio-char-uuid").value) {
+            const first = writable[0];
+            document.getElementById("studio-char-uuid").value = first.uuid;
+            document.getElementById("studio-response").checked =
+              (first.properties || []).includes("write") &&
+              !(first.properties || []).includes("write-without-response");
+          }
+        } catch (err) {
+          out.replaceChildren(el("p", { className: "meta-row", textContent: `Inspect failed: ${err.message}` }));
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Inspect GATT";
+        }
+      });
+
+      document.getElementById("btn-test-raw").addEventListener("click", async () => {
+        const mac = document.getElementById("studio-mac").value.trim();
+        const uuid = document.getElementById("studio-char-uuid").value.trim();
+        const hex = document.getElementById("studio-test-hex").value.trim();
+        const response = document.getElementById("studio-response").checked;
+        const statusLine = document.getElementById("studio-test-status");
+        if (!mac || !uuid || !hex) {
+          statusLine.textContent = "Enter MAC, Characteristic UUID, and Test Hex Bytes first.";
+          return;
+        }
+        const btn = document.getElementById("btn-test-raw");
+        btn.disabled = true;
+        statusLine.textContent = "Sending GATT write…";
+        try {
+          const res = await apiFetch("/raw", {
+            method: "POST",
+            body: JSON.stringify({
+              mac,
+              characteristic_uuid: uuid,
+              payload_hex: hex,
+              response,
+            }),
+          });
+          statusLine.textContent = `Write succeeded in ${Math.round(res.duration_ms)} ms (payload ${res.payloads_hex.join(", ")}).`;
+        } catch (err) {
+          statusLine.textContent = `Write error: ${err.message}`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById("btn-add-tested-cmd").addEventListener("click", () => {
+        const hex = document.getElementById("studio-test-hex").value.trim();
+        if (!hex) return;
+        const rows = document.querySelectorAll("#studio-cmd-list [data-cmd-row]");
+        for (const r of rows) {
+          const inputs = r.querySelectorAll("input");
+          if (inputs[1] && !inputs[1].value.trim()) {
+            inputs[1].value = hex;
+            syncAria(inputs[1]);
+            return;
+          }
+        }
+        addStudioCommandRow(`cmd_${rows.length + 1}`, hex);
+      });
+
+      document.getElementById("btn-copy-yaml").addEventListener("click", async () => {
+        const txt = document.getElementById("studio-yaml-code").textContent || "";
+        if (!txt) return;
+        await navigator.clipboard.writeText(txt);
+        const btn = document.getElementById("btn-copy-yaml");
+        btn.textContent = "Copied YAML";
+        setTimeout(() => {
+          btn.textContent = "Copy YAML";
+        }, 1500);
+      });
+
+      document.getElementById("studio-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        if (!form.checkValidity()) {
+          const firstInvalid = form.querySelector(":invalid");
+          if (firstInvalid) firstInvalid.focus();
+          return;
+        }
+        const submitBtn = document.getElementById("studio-submit-btn");
+        submitBtn.disabled = true;
+        try {
+          const driverId = document.getElementById("studio-driver-id").value.trim();
+          const driverName = document.getElementById("studio-driver-name").value.trim();
+          const mac = document.getElementById("studio-mac").value.trim();
+          const charUuid = document.getElementById("studio-char-uuid").value.trim();
+          const response = document.getElementById("studio-response").checked;
+          const matchPrefix = document.getElementById("studio-match-prefix").value.trim();
+
+          const commands = {};
+          for (const row of document.querySelectorAll("#studio-cmd-list [data-cmd-row]")) {
+            const inputs = row.querySelectorAll("input");
+            const cName = inputs[0].value.trim();
+            const cHex = inputs[1].value.trim();
+            if (cName && cHex) {
+              commands[cName] = { payload_hex: cHex };
+            }
+          }
+
+          const profileBody = {
+            id: driverId,
+            name: driverName,
+            vendor: "Custom",
+            characteristic_uuid: charUuid,
+            response,
+            match: matchPrefix ? { name_prefixes: [matchPrefix] } : {},
+            commands,
+          };
+
+          const drvRes = await apiFetch("/drivers/yaml", {
+            method: "POST",
+            body: JSON.stringify(profileBody),
+          });
+
+          await loadCoreData();
+          const usedNames = new Set(Object.keys(state.devices));
+          let devName = slugify(driverId);
+          let suffix = 2;
+          while (usedNames.has(devName) && state.devices[devName].mac.toUpperCase() !== mac.toUpperCase()) {
+            devName = `${slugify(driverId)}_${suffix}`;
+            suffix += 1;
+          }
+
+          await apiFetch("/devices", {
+            method: "POST",
+            body: JSON.stringify({
+              name: devName,
+              mac,
+              driver: driverId,
+              description: driverName,
+            }),
+          });
+
+          await loadCoreData();
+          document.getElementById("studio-yaml-code").textContent = drvRes.yaml || "";
+          document.getElementById("studio-yaml-preview-wrap").hidden = false;
+          showBanner(`Saved profile '${driverId}' and added device '${devName}'.`, "ok");
+        } catch (err) {
+          showBanner(err.message, "error");
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+
+      // --- Search Filter & Auth Events ---
+      document.getElementById("scan-filter-form").addEventListener("submit", (e) => e.preventDefault());
+      document.getElementById("scan-filter-input").addEventListener("input", (e) => {
+        state.filterQuery = e.target.value || "";
+        renderScanResults();
+      });
+
+      document.getElementById("btn-scan").addEventListener("click", () => void runScan());
+
+      document.getElementById("btn-open-auth").addEventListener("click", () => {
+        document.getElementById("auth-token-input").value = getToken();
+        document.getElementById("auth-dialog").showModal();
+      });
+
+      document.getElementById("btn-toggle-token").addEventListener("click", (e) => {
+        const btn = e.currentTarget;
+        const input = document.getElementById("auth-token-input");
+        const showing = btn.getAttribute("aria-pressed") === "true";
+        btn.setAttribute("aria-pressed", showing ? "false" : "true");
+        btn.textContent = showing ? "Show" : "Hide";
+        input.type = showing ? "password" : "text";
+      });
+
+      document.getElementById("btn-clear-token").addEventListener("click", () => {
+        setToken("");
+        document.getElementById("auth-token-input").value = "";
+        document.getElementById("auth-dialog").close();
+        renderHealth();
+      });
+
+      document.getElementById("auth-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        if (!form.checkValidity()) {
+          const firstInvalid = form.querySelector(":invalid");
+          if (firstInvalid) firstInvalid.focus();
+          return;
+        }
+        setToken(document.getElementById("auth-token-input").value.trim());
+        document.getElementById("auth-dialog").close();
+        await loadCoreData();
+      });
+
+      // --- Initial Bootstrap ---
+      const loadCoreData = async () => {
+        try {
+          const healthResp = await fetch("/health");
+          state.health = await healthResp.json();
+        } catch {
+          state.health = null;
+        }
+        renderHealth();
+
+        try {
+          const [drvData, devData] = await Promise.all([apiFetch("/drivers"), apiFetch("/devices")]);
+          state.drivers = drvData.drivers || [];
+          state.driverMap = new Map(state.drivers.map((d) => [d.id, d]));
+          state.devices = devData.devices || {};
+          renderHealth();
+          renderDevices();
+        } catch (err) {
+          renderDevices();
+          if (state.health && state.health.auth_required && !getToken()) {
+            document.getElementById("auth-dialog").showModal();
+          } else {
+            showBanner(err.message, "error");
+          }
+        }
+      };
+
+      void loadCoreData();
+    })();
+  </script>
+</body>
+</html>

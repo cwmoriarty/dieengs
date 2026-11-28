@@ -5,6 +5,9 @@ model: Triones / HappyLighting
 description: Unencrypted BLE RGBW controller used in inexpensive generic bulbs and LED strips.
 characteristic_uuid: "0000ffd9-0000-1000-8000-00805f9b34fb"
 response: false
+match:
+  name_prefixes: ["Triones", "QHM-", "HappyLighting", "LEDBlue-"]
+  service_uuids: ["0000ffd5-0000-1000-8000-00805f9b34fb"]
 commands:
   on:
     description: Turn controller ON
@@ -20,14 +23,17 @@ commands:
         type: int
         min: 0
         max: 255
+        default: 255
       g:
         type: int
         min: 0
         max: 255
+        default: 180
       b:
         type: int
         min: 0
         max: 255
+        default: 100
   white:
     description: Set warm white channel (0-100%, defaults to 100%)
     template_hex: "56000000{level:02x}0faa"

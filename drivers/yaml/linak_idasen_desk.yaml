@@ -1,0 +1,20 @@
+id: linak_idasen_desk
+name: LINAK / IKEA IDASEN Standing Desk
+vendor: LINAK / IKEA
+model: IDASEN / DPG Desk Controller
+description: Moves LINAK-based standing desks up, down, or stops movement over BLE.
+characteristic_uuid: "99fa0002-338a-1024-8a49-009c0215f78a"
+response: false
+match:
+  name_prefixes: ["Desk ", "Idasen", "IDÅSEN"]
+  service_uuids: ["99fa0001-338a-1024-8a49-009c0215f78a"]
+commands:
+  up:
+    description: Step desk upward
+    payload_hex: "4700"
+  down:
+    description: Step desk downward
+    payload_hex: "4600"
+  stop:
+    description: Stop desk movement immediately
+    payload_hex: "ff00"

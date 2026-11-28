@@ -29,10 +29,11 @@ dieengs = "cli:main"
 
 [tool.setuptools]
 py-modules = ["app", "cli", "config"]
-packages = ["api", "core", "drivers", "drivers.plugins", "mqtt"]
+packages = ["api", "core", "drivers", "drivers.plugins", "mqtt", "ui"]
 
 [tool.setuptools.package-data]
 drivers = ["yaml/*.yaml", "schema.json", "profile.template.yaml"]
+ui = ["index.html"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

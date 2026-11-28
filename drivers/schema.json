@@ -1,5 +1,50 @@
 {
   "$defs": {
+    "DriverMatchSpec": {
+      "description": "BLE advertisement rules used to auto-identify compatible devices during scan.",
+      "properties": {
+        "name_prefixes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Name Prefixes",
+          "type": "array"
+        },
+        "name_contains": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Name Contains",
+          "type": "array"
+        },
+        "service_uuids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Service Uuids",
+          "type": "array"
+        },
+        "manufacturer_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Manufacturer Ids",
+          "type": "array"
+        },
+        "service_data_prefixes": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Service Data Prefixes",
+          "type": "object"
+        }
+      },
+      "title": "DriverMatchSpec",
+      "type": "object"
+    },
     "YamlCommandSpec": {
       "description": "Single command inside a Tier 2 YAML profile.",
       "properties": {
@@ -269,6 +314,9 @@
       ],
       "default": null,
       "title": "Retries"
+    },
+    "match": {
+      "$ref": "#/$defs/DriverMatchSpec"
     },
     "commands": {
       "additionalProperties": {

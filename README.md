@@ -2,19 +2,31 @@
 
 DieEngs is a small two-way Bluetooth LE (BLE) to HTTP and MQTT bridge. It runs in Docker or a native Proxmox VE LXC container on a Linux host with a USB Bluetooth dongle.
 
-Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.12 service. You can send GATT writes to SwitchBot bots, LED strips, and old BLE hardware whose Wi-Fi hub died.
+Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.12 service. You can send GATT writes to SwitchBot bots, SOMA shades, desks, LED strips, and custom BLE hardware from one bridge.
 
 ---
 
 ## How it works
 
+- **Browser setup and GATT Studio (`GET /`):** Open `http://<SERVER_IP>:8000` to scan nearby devices, add recognized hardware in one click, or build custom YAML profiles live.
+- **Auto-fingerprinting (`core/fingerprints.py`):** Identifies over 50 BLE brands and models from advertised names, service UUIDs, manufacturer IDs, and SwitchBot `fd3d` service data.
 - **Serialized BlueZ queue (`core/ble_manager.py`):** One `asyncio.PriorityQueue` runs all BLE connects, writes, and scans in sequence. Writes get priority `0` and scans get priority `1`. When a write arrives during a scan, DieEngs stops the scan before it opens the GATT connection.
 - **Unprivileged LXC auto-detection:** On Proxmox LXC, DieEngs detects `/run/host-dbus/system_bus_socket` and reads `/proc/self/uid_map` to set `BLEAK_DBUS_AUTH_UID` automatically.
 - **Tier 1 — Raw GATT writes (`POST /raw`):** Send any MAC address, characteristic UUID, and hex payload over HTTP or MQTT without editing config files.
 - **Tier 2 — YAML device profiles (`drivers/yaml/`):** Add support for unencrypted BLE hardware with one YAML file. Pydantic checks every file at startup against [drivers/schema.json](drivers/schema.json).
-- **Tier 3 — Python plugins (`drivers/plugins/`):** Subclass `BaseDriverPlugin` when a protocol needs XOR checksums, dynamic framing, or multi-step handshakes. See [govee_led_stub.py](drivers/plugins/govee_led_stub.py).
-- **Device registry (`devices.yaml`):** Map friendly names like `front_door_buzzer` to a MAC address and a driver.
+- **Tier 3 — Python plugins (`drivers/plugins/`):** Subclass `BaseDriverPlugin` when a protocol needs XOR checksums, dynamic framing, or multi-step handshakes. See [govee_led_stub.py](drivers/plugins/govee_led_stub.py) and [am43_blinds.py](drivers/plugins/am43_blinds.py).
+- **Live device registry (`devices.yaml`):** Map friendly names like `front_door_buzzer` to a MAC address and a driver without restarting the service.
 - **Auth and MQTT:** Set `DIEENGS_API_KEY` for Bearer auth on HTTP endpoints. Set `DIEENGS_MQTT_HOST` to enable MQTT control.
+
+---
+
+## Browser setup (no SSH or YAML editing)
+
+1. Open `http://<SERVER_IP>:8000` in any browser on your phone or computer.
+2. Click **Scan Nearby**. DieEngs puts recognized actuators at the top and folds phones and laptops into a background list.
+3. Click **Set Up in 1 Tap** next to any ready device (such as SwitchBot, SOMA, AM43, IDÅSEN, Govee, or ELK-BLEDOM) and save a name.
+4. For unknown or future BLE hardware, click **Inspect & Build Driver** to list writable GATT characteristics, test hex payloads live, and save a new YAML profile.
+5. Click **Shortcuts & API** on any saved device card to copy ready-to-use Apple Shortcuts, `curl`, and MQTT snippets.
 
 ---
 
@@ -35,7 +47,7 @@ What [lxc/pve-create-lxc.sh](lxc/pve-create-lxc.sh) sets up:
 3. Creates a Debian 12 LXC (`1` core, `512` MB RAM, `2` GB disk) and mounts `/run/dbus` read-only at `/run/host-dbus` without touching the container's own `/run/dbus`.
 4. Installs Python 3.12 via `uv`, sets up `/etc/dieengs/devices.yaml` and `/etc/dieengs/dieengs.env`, and starts `dieengs.service`.
 
-Inside the LXC, edit `/etc/dieengs/devices.yaml`, restart with `systemctl restart dieengs`, or check adapter health with:
+Open `http://<LXC_IP>:8000` to add devices in your browser, or check adapter health inside the LXC with:
 
 ```bash
 dieengs doctor
@@ -58,16 +70,17 @@ Clone the repo and build the container on a Linux host or Proxmox VM with `bluez
 git clone https://github.com/cwmoriarty/dieengs.git
 cd dieengs
 cp devices.example.yaml devices.yaml
+mkdir -p custom_drivers
 docker build -t dieengs:latest .
 ```
 
 Start the container with one command:
 
 ```bash
-docker run -d --name dieengs --restart unless-stopped --network host --cap-add NET_ADMIN --cap-add NET_RAW -v /run/dbus:/run/dbus:ro -v "$(pwd)/devices.yaml:/app/devices.yaml:ro" -e DIEENGS_API_KEY="replace-with-a-secret-token" dieengs:latest
+docker run -d --name dieengs --restart unless-stopped --network host --cap-add NET_ADMIN --cap-add NET_RAW -v /run/dbus:/run/dbus:ro -v "$(pwd)/devices.yaml:/app/devices.yaml" -v "$(pwd)/custom_drivers:/app/custom_drivers" -e DIEENGS_API_KEY="replace-with-a-secret-token" dieengs:latest
 ```
 
-Or run it with Docker Compose after you edit `devices.yaml`:
+Or run it with Docker Compose:
 
 ```bash
 docker compose up -d
@@ -79,15 +92,30 @@ For Proxmox VMs, pass your USB Bluetooth adapter into the VM (**Hardware > Add >
 
 ## API and MQTT usage
 
-When you set `DIEENGS_API_KEY`, pass `Authorization: Bearer <token>` on every endpoint except `/health`.
+When you set `DIEENGS_API_KEY`, pass `Authorization: Bearer <token>` on every endpoint except `/` and `/health`.
 
-### 1. Scan for nearby devices (`GET /scan`)
+### 1. Scan and auto-fingerprint nearby devices (`GET /scan`)
 
 ```bash
 curl -H "Authorization: Bearer $DIEENGS_API_KEY" "http://localhost:8000/scan?timeout=5"
 ```
 
-### 2. Send a raw GATT payload (`POST /raw`)
+### 2. Inspect writable GATT characteristics (`GET /explore/{mac}`)
+
+```bash
+curl -H "Authorization: Bearer $DIEENGS_API_KEY" "http://localhost:8000/explore/AA:BB:CC:DD:EE:FF"
+```
+
+### 3. Save a device live (`POST /devices`)
+
+```bash
+curl -X POST http://localhost:8000/devices \
+  -H "Authorization: Bearer $DIEENGS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "front_door_buzzer", "mac": "AA:BB:CC:DD:EE:FF", "driver": "switchbot_bot"}'
+```
+
+### 4. Send a raw GATT payload (`POST /raw`)
 
 ```bash
 curl -X POST http://localhost:8000/raw \
@@ -101,7 +129,7 @@ curl -X POST http://localhost:8000/raw \
   }'
 ```
 
-### 3. Trigger a named device (`POST /devices/{name}/{command}`)
+### 5. Trigger a named device (`POST /devices/{name}/{command}`)
 
 ```bash
 # Static SwitchBot press
@@ -115,7 +143,7 @@ curl -X POST http://localhost:8000/devices/desk_led_strip/brightness \
   -d '{"brightness": 75}'
 ```
 
-### 4. MQTT topics (`DIEENGS_MQTT_HOST`)
+### 6. MQTT topics (`DIEENGS_MQTT_HOST`)
 
 - **Raw write:** Publish `{"mac":"AA:BB:CC:DD:EE:FF","characteristic_uuid":"cba20002-224d-11e6-9fb8-0002a5d5c51b","payload_hex":"570100"}` to `dieengs/raw/set`. Read results on `dieengs/raw/result`.
 - **Plain command:** Publish `press` to `dieengs/front_door_buzzer/set`. Read results on `dieengs/front_door_buzzer/result`.
@@ -126,10 +154,10 @@ curl -X POST http://localhost:8000/devices/desk_led_strip/brightness \
 
 ## Contribute a YAML device profile
 
-You can add support for your own BLE device without writing Python. See [CONTRIBUTING.md](CONTRIBUTING.md) for `btsnoop_hci.log` and nRF Connect capture steps.
+You can build a profile in the Custom Device Studio at `http://<SERVER_IP>:8000` and click **Copy YAML**, or create one by hand. See [CONTRIBUTING.md](CONTRIBUTING.md) for `btsnoop_hci.log` and nRF Connect capture steps.
 
 1. Copy [drivers/profile.template.yaml](drivers/profile.template.yaml) to `drivers/yaml/<brand>_<model>.yaml`.
-2. Fill in `id`, `name`, `characteristic_uuid`, and `commands`.
+2. Fill in `id`, `name`, `characteristic_uuid`, optional `match` rules, and `commands`.
 3. Check the profile and run the test suite:
 
 ```bash

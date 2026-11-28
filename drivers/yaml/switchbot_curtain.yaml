@@ -5,6 +5,10 @@ model: WoCurtain (Unencrypted Mode)
 description: Controls a SwitchBot Curtain motor over BLE GATT (open, close, pause, or target position).
 characteristic_uuid: "cba20002-224d-11e6-9fb8-0002a5d5c51b"
 response: false
+match:
+  name_prefixes: ["WoCurtain"]
+  service_data_prefixes:
+    "0000fd3d-0000-1000-8000-00805f9b34fb": ["63", "e3", "7b"]
 commands:
   open:
     description: Fully open the curtain (0% closed)
@@ -24,3 +28,4 @@ commands:
         description: Target closed percentage (0-100)
         min: 0
         max: 100
+        default: 50

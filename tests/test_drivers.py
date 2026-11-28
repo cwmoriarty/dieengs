@@ -22,9 +22,35 @@ def test_starter_drivers_load_and_encode_correctly() -> None:
 
     assert registry.has("switchbot_bot")
     assert registry.has("switchbot_curtain")
+    assert registry.has("soma_shades")
+    assert registry.has("linak_idasen_desk")
     assert registry.has("elk_bledom_led")
     assert registry.has("triones_led")
     assert registry.has("govee_led_stub")
+    assert registry.has("am43_blinds")
+
+    # SOMA Smart Shades and LINAK IDASEN standing desk
+    soma = registry.get("soma_shades")
+    assert soma.build_steps("open")[0].payload == bytes.fromhex("69")
+    assert soma.build_steps("close")[0].payload == bytes.fromhex("96")
+    soma_pos = soma.build_steps("position", {"position": 25})[0]
+    assert soma_pos.characteristic_uuid == "00001526-b87f-490c-92cb-11ba5ea5167c"
+    assert soma_pos.payload == bytes.fromhex("19")
+
+    desk = registry.get("linak_idasen_desk")
+    assert desk.build_steps("up")[0].payload == bytes.fromhex("4700")
+    assert desk.build_steps("down")[0].payload == bytes.fromhex("4600")
+    assert desk.build_steps("stop")[0].payload == bytes.fromhex("ff00")
+
+    # AM43 Blind Engine XOR checksum framing
+    am43 = registry.get("am43_blinds")
+    am43_open = am43.build_steps("open")[0]
+    assert am43_open.characteristic_uuid == "0000fe51-0000-1000-8000-00805f9b34fb"
+    assert am43_open.payload == bytes.fromhex("00ff00009a0d010096")
+    am43_pos = am43.build_steps("position", {"position": 50})[0]
+    assert am43_pos.payload == bytes.fromhex("00ff00009a0d0132a4")
+    with pytest.raises(InvalidCommandParamsError):
+        am43.build_steps("position", {"position": 120})
 
     # Triones default parameter and RGB encoding
     triones = registry.get("triones_led")

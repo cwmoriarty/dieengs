@@ -3,9 +3,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from core.ble_manager import BleExecutionOptions, BleExecutionResult, GattWriteStep
+from core.ble_manager import BleExecutionOptions, BleExecutionResult, GattWriteStep, normalize_uuid
 
 if TYPE_CHECKING:
     from core.ble_manager import BLEManager
@@ -50,6 +50,29 @@ class CommandDescriptor(BaseModel):
     params: dict[str, ParamDescriptor] = Field(default_factory=dict)
 
 
+class DriverMatchSpec(BaseModel):
+    """BLE advertisement rules used to auto-identify compatible devices during scan."""
+
+    name_prefixes: list[str] = Field(default_factory=list)
+    name_contains: list[str] = Field(default_factory=list)
+    service_uuids: list[str] = Field(default_factory=list)
+    manufacturer_ids: list[int] = Field(default_factory=list)
+    service_data_prefixes: dict[str, list[str]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _normalize_match(self) -> DriverMatchSpec:
+        self.name_prefixes = [p.strip() for p in self.name_prefixes if p.strip()]
+        self.name_contains = [p.strip() for p in self.name_contains if p.strip()]
+        self.service_uuids = [normalize_uuid(u) for u in self.service_uuids]
+        normalized_sd: dict[str, list[str]] = {}
+        for raw_uuid, prefixes in self.service_data_prefixes.items():
+            clean_prefixes = [p.strip().lower().replace(" ", "") for p in prefixes if p.strip()]
+            if clean_prefixes:
+                normalized_sd[normalize_uuid(raw_uuid)] = clean_prefixes
+        self.service_data_prefixes = normalized_sd
+        return self
+
+
 class DriverMetadata(BaseModel):
     """Summary metadata exposed by GET /drivers and CLI tools."""
 
@@ -59,6 +82,7 @@ class DriverMetadata(BaseModel):
     vendor: str = "Generic"
     model: str = "Unknown"
     description: str = ""
+    match: DriverMatchSpec = Field(default_factory=DriverMatchSpec)
     commands: dict[str, CommandDescriptor] = Field(default_factory=dict)
 
 

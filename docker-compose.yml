@@ -9,9 +9,8 @@ services:
       - NET_RAW
     volumes:
       - /run/dbus:/run/dbus:ro
-      - ./devices.yaml:/app/devices.yaml:ro
-      # Optional: mount custom YAML profiles without rebuilding the image
-      # - ./custom_drivers:/config/drivers:ro
+      - ./devices.yaml:/app/devices.yaml
+      - ./custom_drivers:/app/custom_drivers
     environment:
       DIEENGS_PORT: "8000"
       # Optional HTTP Bearer auth:

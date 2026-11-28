@@ -8,6 +8,10 @@ model: Model
 description: Short summary of what this device does.
 characteristic_uuid: "0000fff3-0000-1000-8000-00805f9b34fb"
 response: false
+match:
+  # Optional rules so GET /scan and the browser UI detect this model automatically:
+  name_prefixes: ["Brand-"]
+  service_uuids: []
 commands:
   on: "aa0101"
   off: "aa0100"

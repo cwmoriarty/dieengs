@@ -1,0 +1,671 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from core.ble_manager import DiscoveredDevice, normalize_uuid
+from drivers.base import DriverMatchSpec
+from drivers.loader import DriverRegistry
+
+
+@dataclass(frozen=True)
+class EcosystemSignature:
+    """Known BLE smart-home or consumer service signature."""
+
+    brand: str
+    product: str
+    category: str  # actuator | lighting | climate | appliance | power | lock | sensor | personal
+    support: str   # ready | customizable | encrypted | passive | personal
+    note: str = ""
+    driver_id: str | None = None
+    name_prefixes: tuple[str, ...] = ()
+    name_contains: tuple[str, ...] = ()
+    service_uuids: tuple[str, ...] = ()
+    manufacturer_ids: tuple[int, ...] = ()
+    service_data_prefixes: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+def _u(short_or_full: str) -> str:
+    return normalize_uuid(short_or_full)
+
+
+# Curated catalog of 54 popular BLE smart-home services, hub-replaceable actuators,
+# lighting controllers, appliances, sensors, locks, and background personal devices.
+TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
+    # --- SwitchBot family (Company ID 2409 / Service Data fd3d) ---
+    EcosystemSignature(
+        brand="SwitchBot",
+        product="SwitchBot Bot",
+        category="actuator",
+        support="ready",
+        driver_id="switchbot_bot",
+        note="Ready for one-tap Press, On, and Off control.",
+        name_prefixes=("WoHand", "SwitchBot-Bot"),
+        service_data_prefixes={_u("fd3d"): ("48", "c8")},
+    ),
+    EcosystemSignature(
+        brand="SwitchBot",
+        product="SwitchBot Curtain",
+        category="actuator",
+        support="ready",
+        driver_id="switchbot_curtain",
+        note="Ready for Open, Close, Pause, and Position control.",
+        name_prefixes=("WoCurtain",),
+        service_data_prefixes={_u("fd3d"): ("63", "e3", "7b")},
+    ),
+    EcosystemSignature(
+        brand="SwitchBot",
+        product="SwitchBot Blind Tilt",
+        category="actuator",
+        support="customizable",
+        note="Uses SwitchBot GATT characteristic cba20002; inspect or clone switchbot_curtain.",
+        name_prefixes=("WoBlindTilt",),
+        service_data_prefixes={_u("fd3d"): ("78", "f8")},
+    ),
+    EcosystemSignature(
+        brand="SwitchBot",
+        product="SwitchBot Roller Shade",
+        category="actuator",
+        support="customizable",
+        note="Motorized shade on SwitchBot GATT service; inspect writable characteristics.",
+        name_prefixes=("WoRollerShade",),
+    ),
+    EcosystemSignature(
+        brand="SwitchBot",
+        product="SwitchBot Plug Mini",
+        category="actuator",
+        support="customizable",
+        note="SwitchBot BLE smart plug; inspect GATT characteristics to add commands.",
+        name_prefixes=("WoPlug",),
+        service_data_prefixes={_u("fd3d"): ("67", "70")},
+    ),
+    EcosystemSignature(
+        brand="SwitchBot",
+        product="SwitchBot Humidifier",
+        category="climate",
+        support="customizable",
+        note="SwitchBot BLE humidifier; inspect GATT characteristics to build a YAML profile.",
+        name_prefixes=("WoHumi",),
+        service_data_prefixes={_u("fd3d"): ("65",)},
+    ),
+    EcosystemSignature(
+        brand="SwitchBot",
+        product="SwitchBot Meter / Thermometer",
+        category="sensor",
+        support="passive",
+        note="Broadcast temperature and humidity sensor (read-only advertisements).",
+        name_prefixes=("WoSensorTH", "WoIOSensor"),
+        service_data_prefixes={_u("fd3d"): ("54", "69", "77")},
+    ),
+    EcosystemSignature(
+        brand="SwitchBot",
+        product="SwitchBot Lock",
+        category="lock",
+        support="encrypted",
+        note="Uses AES-128 challenge-response encryption; requires a Tier 3 key handshake plugin.",
+        name_prefixes=("WoLock", "WoKeypad"),
+        service_data_prefixes={_u("fd3d"): ("6f", "ef")},
+    ),
+    EcosystemSignature(
+        brand="SwitchBot",
+        product="SwitchBot Accessory",
+        category="actuator",
+        support="customizable",
+        note="SwitchBot BLE device detected; inspect GATT services to match or create a profile.",
+        manufacturer_ids=(2409,),
+        service_uuids=("cba20d00-224d-11e6-9fb8-0002a5d5c51b",),
+    ),
+    # --- Window shades, blinds, desks, and beds ---
+    EcosystemSignature(
+        brand="SOMA",
+        product="SOMA Smart Shades / Tilt",
+        category="actuator",
+        support="ready",
+        driver_id="soma_shades",
+        note="Replaces SOMA Connect for Open, Close, Stop, and Position.",
+        name_prefixes=("SOMA", "RISE"),
+        service_uuids=("00001861-b87f-490c-92cb-11ba5ea5167c",),
+    ),
+    EcosystemSignature(
+        brand="Zemismart / A-OK",
+        product="AM43 Blind Drive",
+        category="actuator",
+        support="ready",
+        driver_id="am43_blinds",
+        note="Ready for Open, Close, Stop, and Position with automatic XOR checksum.",
+        name_prefixes=("AM43", "Blind Engine", "BF-30"),
+        service_uuids=(_u("fe50"), _u("fe51")),
+    ),
+    EcosystemSignature(
+        brand="Brunt",
+        product="Brunt Blind Engine",
+        category="actuator",
+        support="customizable",
+        note="Motorized blind controller; inspect GATT services to map open and close.",
+        name_prefixes=("Brunt",),
+    ),
+    EcosystemSignature(
+        brand="LINAK / IKEA",
+        product="IDÅSEN / LINAK Standing Desk",
+        category="actuator",
+        support="ready",
+        driver_id="linak_idasen_desk",
+        note="Ready for Up, Down, and Stop desk height control.",
+        name_prefixes=("Desk ", "Idasen", "IDÅSEN"),
+        service_uuids=("99fa0001-338a-1024-8a49-009c0215f78a",),
+    ),
+    EcosystemSignature(
+        brand="Jiecang / Logicdata",
+        product="Standing Desk BLE Dongle",
+        category="actuator",
+        support="customizable",
+        note="Motorized standing desk adapter (Uplift / Jarvis); inspect writable characteristics.",
+        name_prefixes=("BLE-Logicdata", "Jiecang", "Desky"),
+        service_uuids=(_u("fe60"), _u("ff12")),
+    ),
+    EcosystemSignature(
+        brand="Richmat / Okimat",
+        product="Adjustable Bed Base",
+        category="actuator",
+        support="customizable",
+        note="Motorized bed frame with unencrypted preset GATT commands; inspect to capture presets.",
+        name_prefixes=("Richmat", "QRRM", "Okimat", "Ergomotion", "Reverie"),
+    ),
+    # --- LED strips, bulbs, and lighting bridges ---
+    EcosystemSignature(
+        brand="Generic LED",
+        product="ELK-BLEDOM / LotusLamp Strip",
+        category="lighting",
+        support="ready",
+        driver_id="elk_bledom_led",
+        note="Ready for On, Off, Brightness, and RGB Color control.",
+        name_prefixes=("ELK-BLEDOM", "ELK-BLE", "ELK_", "MELK-", "LEDBLE-", "LotusLamp"),
+    ),
+    EcosystemSignature(
+        brand="Generic LED",
+        product="Triones / HappyLighting RGBW",
+        category="lighting",
+        support="ready",
+        driver_id="triones_led",
+        note="Ready for On, Off, RGB Color, and Warm White control.",
+        name_prefixes=("Triones", "QHM-", "HappyLighting", "LEDBlue-"),
+        service_uuids=(_u("ffd5"),),
+    ),
+    EcosystemSignature(
+        brand="Govee",
+        product="Govee BLE RGB Light",
+        category="lighting",
+        support="ready",
+        driver_id="govee_led_stub",
+        note="Ready for On, Off, Brightness, and RGB Color with 20-byte XOR framing.",
+        name_prefixes=("Govee_", "ihoment_", "GBK_", "Minger_"),
+        manufacturer_ids=(34818,),
+    ),
+    EcosystemSignature(
+        brand="Zengge / Magic Home",
+        product="LEDnet / SurpLife BLE Controller",
+        category="lighting",
+        support="customizable",
+        note="Uses characteristic ff01; open GATT Studio to test toggle and color frames.",
+        name_prefixes=("LEDnet", "MagicHue", "SurpLife"),
+    ),
+    EcosystemSignature(
+        brand="Yeelight",
+        product="Yeelight BLE Lamp / Strip",
+        category="lighting",
+        support="customizable",
+        note="Yeelight BLE lighting accessory; inspect GATT characteristics or local auth token.",
+        name_prefixes=("XMCTD_", "Yeelight"),
+        service_uuids=(_u("fe87"),),
+    ),
+    EcosystemSignature(
+        brand="Philips Hue",
+        product="Hue Bluetooth Bulb / Strip",
+        category="lighting",
+        support="customizable",
+        note="Hue Bluetooth GATT light (932c32bd-...); pair once in BlueZ then write power/brightness bytes.",
+        name_prefixes=("Hue ",),
+        service_uuids=(_u("fe0f"),),
+        manufacturer_ids=(221,),
+    ),
+    EcosystemSignature(
+        brand="WiZ",
+        product="WiZ Connected Light",
+        category="lighting",
+        support="customizable",
+        note="WiZ light BLE provisioning and local control beacon.",
+        name_prefixes=("WiZ_",),
+        manufacturer_ids=(2660,),
+    ),
+    EcosystemSignature(
+        brand="Nanoleaf",
+        product="Nanoleaf BLE Light",
+        category="lighting",
+        support="encrypted",
+        note="Uses HomeKit / Matter over Thread or BLE encrypted pairing.",
+        name_prefixes=("Nanoleaf", "NL42", "NL55", "NL67"),
+        manufacturer_ids=(1338,),
+    ),
+    EcosystemSignature(
+        brand="LIFX",
+        product="LIFX Smart Light",
+        category="lighting",
+        support="customizable",
+        note="LIFX BLE setup beacon (primarily controlled over LAN UDP).",
+        name_prefixes=("LIFX",),
+    ),
+    EcosystemSignature(
+        brand="Twinkly",
+        product="Twinkly LED String",
+        category="lighting",
+        support="customizable",
+        note="Twinkly BLE provisioning radio; main control runs over Wi-Fi HTTP.",
+        name_prefixes=("Twinkly_",),
+    ),
+    EcosystemSignature(
+        brand="Chihiros / Fluval",
+        product="Aquarium BLE Light",
+        category="lighting",
+        support="customizable",
+        note="Unencrypted aquarium LED dimmer; inspect GATT services to capture channel bytes.",
+        name_prefixes=("Chihiros", "DYMAX", "Fluval"),
+    ),
+    # --- Relays, Fingerbots, Irrigation, Power, and Kitchen ---
+    EcosystemSignature(
+        brand="Tuya / Adaprox",
+        product="Tuya BLE / Fingerbot",
+        category="actuator",
+        support="encrypted",
+        note="Tuya BLE protocol (fd50); requires local device key in a Tier 3 plugin.",
+        name_prefixes=("TY", "Fingerbot"),
+        service_uuids=(_u("fd50"),),
+    ),
+    EcosystemSignature(
+        brand="Shelly",
+        product="Shelly BLU / Plus Device",
+        category="actuator",
+        support="customizable",
+        note="Shelly BLE device (BTHome sensors or RPC GATT provisioning).",
+        name_prefixes=("Shelly", "SBBT-", "SBDW-", "SBMO-"),
+        manufacturer_ids=(2985,),
+    ),
+    EcosystemSignature(
+        brand="Sonoff / eWeLink",
+        product="Sonoff BLE Device",
+        category="actuator",
+        support="customizable",
+        note="Sonoff BLE switch or BTHome button.",
+        name_prefixes=("eWeLink", "MINIR4", "SNZB"),
+    ),
+    EcosystemSignature(
+        brand="TP-Link Tapo",
+        product="Tapo / Kasa Smart Device",
+        category="actuator",
+        support="customizable",
+        note="Tapo BLE onboarding or local smart plug radio.",
+        name_prefixes=("Tapo_", "Kasa_"),
+    ),
+    EcosystemSignature(
+        brand="Meross",
+        product="Meross Smart Device",
+        category="actuator",
+        support="customizable",
+        note="Meross BLE setup radio.",
+        name_prefixes=("Meross",),
+    ),
+    EcosystemSignature(
+        brand="Orbit / Melnor",
+        product="B-hyve / Melnor BLE Water Timer",
+        category="appliance",
+        support="customizable",
+        note="Outdoor hose valve timer; inspect writable GATT characteristics to trigger watering.",
+        name_prefixes=("bhyve", "Melnor", "Orbit"),
+    ),
+    EcosystemSignature(
+        brand="Gardena",
+        product="Gardena Bluetooth Irrigation",
+        category="appliance",
+        support="customizable",
+        note="Husqvarna / Gardena Bluetooth valve or soil controller.",
+        name_prefixes=("GARDENA",),
+        manufacturer_ids=(1062,),
+    ),
+    EcosystemSignature(
+        brand="Diivoo / RainPoint",
+        product="BLE Hose Water Valve",
+        category="appliance",
+        support="customizable",
+        note="Bluetooth garden valve timer; inspect GATT services to capture open/close.",
+        name_prefixes=("Diivoo", "RainPoint"),
+    ),
+    EcosystemSignature(
+        brand="Anova",
+        product="Anova Precision Cooker BLE",
+        category="appliance",
+        support="customizable",
+        note="Uses UART-style ASCII GATT commands on ffe1 (for example 'start', 'stop', 'set temp').",
+        name_prefixes=("Anova",),
+        service_uuids=(_u("ffe0"),),
+    ),
+    EcosystemSignature(
+        brand="Inkbird",
+        product="Inkbird Thermometer / Controller",
+        category="appliance",
+        support="customizable",
+        note="Inkbird BLE probe or thermostat on service fff0.",
+        name_prefixes=("ibbq", "Inkbird", "sps", "ITH-"),
+    ),
+    EcosystemSignature(
+        brand="Meater",
+        product="MEATER Wireless Probe",
+        category="sensor",
+        support="passive",
+        note="Read-only wireless cooking temperature probe.",
+        name_prefixes=("MEATER",),
+    ),
+    EcosystemSignature(
+        brand="ThermoPro",
+        product="ThermoPro BLE Hygrometer / Probe",
+        category="sensor",
+        support="passive",
+        note="Broadcast thermometer/hygrometer sensor.",
+        name_prefixes=("TP35", "TP39", "ThermoPro"),
+    ),
+    EcosystemSignature(
+        brand="Weber",
+        product="Weber iGrill Thermometer",
+        category="sensor",
+        support="passive",
+        note="Bluetooth grill probe thermometer.",
+        name_prefixes=("iGrill",),
+    ),
+    EcosystemSignature(
+        brand="EcoFlow",
+        product="EcoFlow Power Station",
+        category="power",
+        support="encrypted",
+        note="EcoFlow BLE protobuf stream; AC/DC toggles use authenticated session packets.",
+        name_prefixes=("EF-", "EcoFlow"),
+    ),
+    EcosystemSignature(
+        brand="Victron Energy",
+        product="Victron SmartSolar / BMV",
+        category="power",
+        support="passive",
+        note="Victron BLE instant-readout telemetry.",
+        name_prefixes=("SmartSolar", "BMV-", "VE."),
+        manufacturer_ids=(737,),
+    ),
+    EcosystemSignature(
+        brand="Renogy",
+        product="Renogy BT-1 / BT-2 Solar Module",
+        category="power",
+        support="customizable",
+        note="Uses Modbus-over-BLE GATT writes on ffd1/fff1.",
+        name_prefixes=("BT-TH-", "Renogy"),
+    ),
+    EcosystemSignature(
+        brand="Eight Sleep",
+        product="Eight Sleep Pod",
+        category="climate",
+        support="encrypted",
+        note="Uses authenticated cloud/BLE onboarding.",
+        name_prefixes=("Eight",),
+    ),
+    # --- Passive Smart Home Sensors ---
+    EcosystemSignature(
+        brand="Xiaomi Mijia",
+        product="Xiaomi / ATC BLE Sensor",
+        category="sensor",
+        support="passive",
+        note="Passive MiBeacon / BTHome sensor broadcast (fe95).",
+        name_prefixes=("LYWSD", "MJ_HT", "ATC_", "PVVX"),
+        service_uuids=(_u("fe95"),),
+        manufacturer_ids=(911,),
+    ),
+    EcosystemSignature(
+        brand="Qingping",
+        product="Qingping Air / Temp Sensor",
+        category="sensor",
+        support="passive",
+        note="Passive BLE environmental sensor.",
+        name_prefixes=("Qingping",),
+        manufacturer_ids=(1325,),
+    ),
+    EcosystemSignature(
+        brand="Aqara",
+        product="Aqara BLE Accessory",
+        category="sensor",
+        support="encrypted",
+        note="Aqara encrypted BLE / HomeKit accessory.",
+        name_prefixes=("Aqara",),
+        manufacturer_ids=(2996,),
+    ),
+    EcosystemSignature(
+        brand="Ruuvi",
+        product="RuuviTag Environmental Sensor",
+        category="sensor",
+        support="passive",
+        note="Broadcasts temperature, humidity, pressure, and motion (read-only).",
+        name_prefixes=("Ruuvi",),
+        manufacturer_ids=(1177,),
+    ),
+    EcosystemSignature(
+        brand="Mopeka",
+        product="Mopeka Tank Level Sensor",
+        category="sensor",
+        support="passive",
+        note="Ultrasonic propane/water tank broadcast sensor.",
+        name_prefixes=("Mopeka",),
+    ),
+    # --- Encrypted Smart Locks ---
+    EcosystemSignature(
+        brand="August / Yale",
+        product="Yale / August Smart Lock",
+        category="lock",
+        support="encrypted",
+        note="Encrypted lock protocol (fe24); requires offline key in a Tier 3 handshake plugin.",
+        name_prefixes=("August", "Yale"),
+        service_uuids=(_u("fe24"),),
+        manufacturer_ids=(465,),
+    ),
+    EcosystemSignature(
+        brand="Nuki",
+        product="Nuki Smart Lock",
+        category="lock",
+        support="encrypted",
+        note="Uses NaCl Curve25519 challenge-response encryption.",
+        name_prefixes=("Nuki_",),
+        service_uuids=("a92ee100-5501-11e4-916c-0800200c9a66",),
+    ),
+    EcosystemSignature(
+        brand="Level",
+        product="Level Smart Lock",
+        category="lock",
+        support="encrypted",
+        note="Uses HomeKit / Matter encrypted BLE.",
+        name_prefixes=("Level",),
+        manufacturer_ids=(2269,),
+    ),
+    EcosystemSignature(
+        brand="Schlage",
+        product="Schlage Smart Lock",
+        category="lock",
+        support="encrypted",
+        note="Encrypted deadbolt lock.",
+        name_prefixes=("Schlage",),
+        manufacturer_ids=(843,),
+    ),
+    # --- Personal phones, computers, trackers, and audio clutter (collapsed by default) ---
+    EcosystemSignature(
+        brand="Personal Device",
+        product="Phone, Computer, or Audio Beacon",
+        category="personal",
+        support="personal",
+        note="Background phone, laptop, TV, or tracker advertisement.",
+        manufacturer_ids=(76, 6, 117, 224, 89, 301, 158),
+        service_uuids=(_u("fe2c"), _u("feed"), _u("fd6f"), _u("fef3")),
+    ),
+)
+
+_SLUG_CLEAN_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _slugify(base: str, existing_names: set[str]) -> str:
+    slug = _SLUG_CLEAN_RE.sub("_", base.strip().lower()).strip("_") or "ble_device"
+    if not slug[0].isalnum():
+        slug = f"dev_{slug}"
+    if slug not in existing_names:
+        return slug
+    idx = 2
+    while f"{slug}_{idx}" in existing_names:
+        idx += 1
+    return f"{slug}_{idx}"
+
+
+def _score_match_spec(dev: DiscoveredDevice, spec: DriverMatchSpec) -> int:
+    """Return match specificity score (0 = no match, higher = stronger match)."""
+    score = 0
+    dev_name = (dev.name or "").strip()
+    dev_name_lower = dev_name.lower()
+    dev_uuids = {u.lower() for u in dev.service_uuids}
+    dev_mfgs = set(dev.manufacturer_ids)
+
+    for svc_uuid, prefixes in spec.service_data_prefixes.items():
+        sd_hex = dev.service_data.get(svc_uuid.lower(), "")
+        if sd_hex and any(sd_hex.startswith(p) for p in prefixes):
+            score += 100
+
+    if dev_name_lower:
+        if any(dev_name_lower.startswith(p.lower()) for p in spec.name_prefixes):
+            score += 80
+        if any(sub.lower() in dev_name_lower for sub in spec.name_contains):
+            score += 60
+
+    if spec.service_uuids and (dev_uuids & {u.lower() for u in spec.service_uuids}):
+        score += 70
+
+    if spec.manufacturer_ids and (dev_mfgs & set(spec.manufacturer_ids)):
+        score += 30
+
+    return score
+
+
+def _matches_catalog_sig(dev: DiscoveredDevice, sig: EcosystemSignature) -> int:
+    spec = DriverMatchSpec(
+        name_prefixes=list(sig.name_prefixes),
+        name_contains=list(sig.name_contains),
+        service_uuids=list(sig.service_uuids),
+        manufacturer_ids=list(sig.manufacturer_ids),
+        service_data_prefixes={k: list(v) for k, v in sig.service_data_prefixes.items()},
+    )
+    return _score_match_spec(dev, spec)
+
+
+def fingerprint_device(
+    dev: DiscoveredDevice,
+    driver_registry: DriverRegistry,
+    existing_devices: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Identify a discovered BLE peripheral against loaded drivers and Top-50 catalog.
+
+    ``existing_devices`` maps normalized MAC -> registered device_name.
+    """
+    mac_to_name = existing_devices or {}
+    used_names = set(mac_to_name.values())
+    already_registered = mac_to_name.get(dev.mac.upper())
+
+    # 1. Check all loaded drivers first (includes custom user YAML profiles and plugins).
+    best_driver_id: str | None = None
+    best_driver_meta = None
+    best_driver_score = 0
+    for meta in driver_registry.list_metadata():
+        score = _score_match_spec(dev, meta.match)
+        if score > best_driver_score:
+            best_driver_score = score
+            best_driver_id = meta.id
+            best_driver_meta = meta
+
+    # 2. Check curated Top-50+ BLE ecosystem catalog.
+    best_sig: EcosystemSignature | None = None
+    best_sig_score = 0
+    for sig in TOP_BLE_SIGNATURES:
+        score = _matches_catalog_sig(dev, sig)
+        if score > best_sig_score:
+            best_sig_score = score
+            best_sig = sig
+
+    if best_driver_meta is not None and best_driver_score >= best_sig_score:
+        cmds = ", ".join(best_driver_meta.commands.keys())
+        return {
+            "brand": best_driver_meta.vendor,
+            "product": best_driver_meta.name,
+            "category": best_sig.category if best_sig else "actuator",
+            "support": "ready",
+            "suggested_driver": best_driver_id,
+            "suggested_name": already_registered or _slugify(best_driver_meta.id, used_names),
+            "already_registered": already_registered,
+            "is_background": False,
+            "note": f"Plug and play ({cmds}).",
+        }
+
+    if best_sig is not None:
+        loaded_driver = (
+            best_sig.driver_id
+            if (best_sig.driver_id and driver_registry.has(best_sig.driver_id))
+            else best_driver_id
+        )
+        support = "ready" if loaded_driver else best_sig.support
+        is_bg = support == "personal"
+        slug_seed = loaded_driver or f"{best_sig.brand}_{best_sig.product}"
+        return {
+            "brand": best_sig.brand,
+            "product": best_sig.product,
+            "category": best_sig.category,
+            "support": support,
+            "suggested_driver": loaded_driver,
+            "suggested_name": already_registered or _slugify(slug_seed, used_names),
+            "already_registered": already_registered,
+            "is_background": is_bg,
+            "note": best_sig.note,
+        }
+
+    # 3. Unknown / future BLE device.
+    has_identity = bool(dev.name or dev.service_uuids or dev.service_data)
+    seed = dev.name or f"ble_{dev.mac[-5:].replace(':', '')}"
+    return {
+        "brand": "Unknown" if has_identity else "Unnamed Beacon",
+        "product": dev.name or "Unidentified BLE Device",
+        "category": "unknown",
+        "support": "customizable" if has_identity else "unknown",
+        "suggested_driver": None,
+        "suggested_name": already_registered or _slugify(seed, used_names),
+        "already_registered": already_registered,
+        "is_background": not has_identity,
+        "note": (
+            "Not in built-in catalog yet. Click Inspect to discover writable GATT characteristics and create a profile."
+            if has_identity
+            else "Unnamed background BLE advertisement."
+        ),
+    }
+
+
+def sort_scanned_devices(enriched: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sort Ready devices first, then Customizable smart devices, then others by RSSI."""
+    rank_map = {
+        "ready": 0,
+        "customizable": 1,
+        "encrypted": 2,
+        "passive": 3,
+        "unknown": 4,
+        "personal": 5,
+    }
+    return sorted(
+        enriched,
+        key=lambda item: (
+            1 if item["fingerprint"]["is_background"] else 0,
+            rank_map.get(item["fingerprint"]["support"], 4),
+            -(item["rssi"] if item["rssi"] is not None else -999),
+        ),
+    )

@@ -13,6 +13,7 @@ COPY api ./api
 COPY core ./core
 COPY drivers ./drivers
 COPY mqtt ./mqtt
+COPY ui ./ui
 COPY app.py cli.py config.py devices.yaml devices.example.yaml ./
 
 RUN pip install --no-cache-dir . && \

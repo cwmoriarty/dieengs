@@ -6,6 +6,7 @@ from core.ble_manager import GattWriteStep
 from drivers.base import (
     BaseDriverPlugin,
     CommandDescriptor,
+    DriverMatchSpec,
     DriverMetadata,
     InvalidCommandParamsError,
     ParamDescriptor,
@@ -75,6 +76,10 @@ class GoveeLedStubPlugin(BaseDriverPlugin):
             vendor=self.vendor,
             model=self.model,
             description=self.description,
+            match=DriverMatchSpec(
+                name_prefixes=["Govee_", "ihoment_", "GBK_", "Minger_"],
+                manufacturer_ids=[34818],
+            ),
             commands={
                 "on": CommandDescriptor(description="Turn LED ON"),
                 "off": CommandDescriptor(description="Turn LED OFF"),

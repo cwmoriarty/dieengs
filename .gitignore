@@ -13,3 +13,5 @@ build/
 *.egg-info/
 .env
 .DS_Store
+custom_drivers/
+scorecard.png

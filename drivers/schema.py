@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from core.ble_manager import normalize_uuid, parse_hex_payload
+from drivers.base import DriverMatchSpec
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)(?::([0-9]+[xX]))?\}")
@@ -314,6 +315,7 @@ class YamlDriverProfile(BaseModel):
     response: bool = False
     connect_timeout: float | None = None
     retries: int | None = None
+    match: DriverMatchSpec = Field(default_factory=DriverMatchSpec)
     commands: dict[str, YamlCommandSpec] = Field(min_length=1)
 
     @model_validator(mode="after")

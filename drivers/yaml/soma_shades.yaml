@@ -1,0 +1,31 @@
+id: soma_shades
+name: SOMA Smart Shades / Tilt
+vendor: SOMA
+model: Smart Shades 2 / Tilt
+description: Replaces SOMA Connect for local BLE shade open, close, stop, and target position control.
+characteristic_uuid: "00001530-b87f-490c-92cb-11ba5ea5167c"
+response: true
+match:
+  name_prefixes: ["SOMA", "RISE"]
+  service_uuids: ["00001861-b87f-490c-92cb-11ba5ea5167c"]
+commands:
+  open:
+    description: Move shade fully open
+    payload_hex: "69"
+  close:
+    description: Move shade fully closed
+    payload_hex: "96"
+  stop:
+    description: Stop shade motor immediately
+    payload_hex: "50"
+  position:
+    description: Move shade to closed percentage (0 = open, 100 = closed)
+    characteristic_uuid: "00001526-b87f-490c-92cb-11ba5ea5167c"
+    template_hex: "{position:02x}"
+    params:
+      position:
+        type: int
+        description: Closed percentage from 0 to 100
+        min: 0
+        max: 100
+        default: 50

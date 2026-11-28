@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Installs or updates DieEngs natively inside a Debian/Ubuntu LXC container.
+# Usage:
+#   bash /opt/dieengs/lxc/install.sh [--update] [--repo <git-url>] [--api-key <token>]
+
+APP_DIR="/opt/dieengs"
+CONFIG_DIR="/etc/dieengs"
+REPO_URL=""
+API_KEY="${DIEENGS_API_KEY:-}"
+UPDATE_ONLY=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --update)
+      UPDATE_ONLY=1
+      shift
+      ;;
+    --repo)
+      REPO_URL="$2"
+      shift 2
+      ;;
+    --api-key)
+      API_KEY="$2"
+      shift 2
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ "$(id -u)" -ne 0 ]]; then
+  echo "error: run install.sh as root inside the LXC container." >&2
+  exit 1
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+
+if [[ "$UPDATE_ONLY" -eq 0 ]]; then
+  echo "==> Installing base packages..."
+  apt-get update -qq
+  PKGS=(ca-certificates curl git)
+  if [[ ! -S /run/host-dbus/system_bus_socket ]]; then
+    PKGS+=(bluez dbus)
+  fi
+  apt-get install -y -qq "${PKGS[@]}" >/dev/null
+  if systemctl list-unit-files bluetooth.service >/dev/null 2>&1 && [[ ! -S /run/host-dbus/system_bus_socket ]]; then
+    systemctl enable --now bluetooth || true
+  fi
+fi
+
+if [[ ! -x /usr/local/bin/uv ]] && ! command -v uv >/dev/null 2>&1; then
+  echo "==> Installing uv (for standalone Python 3.12)..."
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin INSTALLER_NO_MODIFY_PATH=1 sh
+fi
+UV_BIN="$(command -v uv || echo /usr/local/bin/uv)"
+
+if [[ -n "$REPO_URL" ]]; then
+  if [[ -d "$APP_DIR/.git" ]]; then
+    echo "==> Updating repository in $APP_DIR..."
+    git -C "$APP_DIR" fetch --depth 1 origin main
+    git -C "$APP_DIR" reset --hard origin/main
+  else
+    echo "==> Cloning $REPO_URL into $APP_DIR..."
+    rm -rf "$APP_DIR"
+    git clone --depth 1 "$REPO_URL" "$APP_DIR"
+  fi
+elif [[ ! -f "$APP_DIR/pyproject.toml" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  if [[ -f "$SCRIPT_DIR/pyproject.toml" && "$SCRIPT_DIR" != "$APP_DIR" ]]; then
+    mkdir -p "$APP_DIR"
+    cp -a "$SCRIPT_DIR/." "$APP_DIR/"
+  else
+    echo "error: source not found at $APP_DIR (pass --repo <url> or copy repo to $APP_DIR first)." >&2
+    exit 1
+  fi
+fi
+
+echo "==> Creating Python 3.12 virtual environment..."
+"$UV_BIN" venv --python 3.12 --clear "$APP_DIR/.venv"
+"$UV_BIN" pip install --python "$APP_DIR/.venv/bin/python" "$APP_DIR"
+
+mkdir -p "$CONFIG_DIR/drivers"
+if [[ ! -f "$CONFIG_DIR/devices.yaml" ]]; then
+  cp "$APP_DIR/devices.yaml" "$CONFIG_DIR/devices.yaml"
+fi
+
+if [[ ! -f "$CONFIG_DIR/dieengs.env" ]]; then
+  cp "$APP_DIR/lxc/dieengs.env.example" "$CONFIG_DIR/dieengs.env"
+  if [[ -n "$API_KEY" ]]; then
+    printf '\nDIEENGS_API_KEY=%s\n' "$API_KEY" >>"$CONFIG_DIR/dieengs.env"
+  fi
+  chmod 600 "$CONFIG_DIR/dieengs.env"
+fi
+
+cat >/usr/local/bin/dieengs <<'EOF'
+#!/usr/bin/env sh
+set -eu
+if [ -f /etc/dieengs/dieengs.env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . /etc/dieengs/dieengs.env
+  set +a
+fi
+exec /opt/dieengs/.venv/bin/dieengs "$@"
+EOF
+chmod 755 /usr/local/bin/dieengs
+
+echo "==> Validating BLE drivers..."
+/usr/local/bin/dieengs validate-drivers
+
+echo "==> Configuring systemd service..."
+cp "$APP_DIR/lxc/dieengs.service" /etc/systemd/system/dieengs.service
+systemctl daemon-reload
+systemctl enable --now dieengs.service
+systemctl restart dieengs.service
+
+PORT="$(grep -E '^DIEENGS_PORT=' "$CONFIG_DIR/dieengs.env" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+PORT="${PORT:-8000}"
+
+echo "==> Waiting for DieEngs health endpoint on port $PORT..."
+for _ in {1..15}; do
+  if curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
+    echo "==> DieEngs is running."
+    /usr/local/bin/dieengs doctor || true
+    exit 0
+  fi
+  sleep 1
+done
+
+echo "error: dieengs.service did not respond on port $PORT; check 'journalctl -u dieengs -n 50'." >&2
+exit 1

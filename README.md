@@ -1,14 +1,15 @@
 # DieEngs
 
-DieEngs is a small two-way Bluetooth LE (BLE) to HTTP and MQTT bridge. It runs in Docker on a Linux or Proxmox host with a USB Bluetooth dongle.
+DieEngs is a small two-way Bluetooth LE (BLE) to HTTP and MQTT bridge. It runs in Docker or a native Proxmox VE LXC container on a Linux host with a USB Bluetooth dongle.
 
-Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.12 container. You can send GATT writes to SwitchBot bots, LED strips, and old BLE hardware whose Wi-Fi hub died.
+Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.12 service. You can send GATT writes to SwitchBot bots, LED strips, and old BLE hardware whose Wi-Fi hub died.
 
 ---
 
 ## How it works
 
 - **Serialized BlueZ queue (`core/ble_manager.py`):** One `asyncio.PriorityQueue` runs all BLE connects, writes, and scans in sequence. Writes get priority `0` and scans get priority `1`. When a write arrives during a scan, DieEngs stops the scan before it opens the GATT connection.
+- **Unprivileged LXC auto-detection:** On Proxmox LXC, DieEngs detects `/run/host-dbus/system_bus_socket` and reads `/proc/self/uid_map` to set `BLEAK_DBUS_AUTH_UID` automatically.
 - **Tier 1 — Raw GATT writes (`POST /raw`):** Send any MAC address, characteristic UUID, and hex payload over HTTP or MQTT without editing config files.
 - **Tier 2 — YAML device profiles (`drivers/yaml/`):** Add support for unencrypted BLE hardware with one YAML file. Pydantic checks every file at startup against [drivers/schema.json](drivers/schema.json).
 - **Tier 3 — Python plugins (`drivers/plugins/`):** Subclass `BaseDriverPlugin` when a protocol needs XOR checksums, dynamic framing, or multi-step handshakes. See [govee_led_stub.py](drivers/plugins/govee_led_stub.py).
@@ -17,9 +18,41 @@ Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-
 
 ---
 
-## Quick start
+## Quick start (Proxmox VE LXC)
 
-Clone the repo and build the container on your Linux host:
+Clone the repo on your Proxmox VE host and run the LXC builder as `root`:
+
+```bash
+git clone https://github.com/cwmoriarty/dieengs.git
+cd dieengs
+DIEENGS_API_KEY="replace-with-a-secret-token" bash lxc/pve-create-lxc.sh
+```
+
+What [lxc/pve-create-lxc.sh](lxc/pve-create-lxc.sh) sets up:
+
+1. Enables `bluez` (`bluetoothd`) on the Proxmox host so the host kernel owns `hci0`.
+2. Installs `/etc/dbus-1/system.d/dieengs-lxc.conf` so the unprivileged LXC root user (`100000`) can talk to `org.bluez`.
+3. Creates a Debian 12 LXC (`1` core, `512` MB RAM, `2` GB disk) and mounts `/run/dbus` read-only at `/run/host-dbus` without touching the container's own `/run/dbus`.
+4. Installs Python 3.12 via `uv`, sets up `/etc/dieengs/devices.yaml` and `/etc/dieengs/dieengs.env`, and starts `dieengs.service`.
+
+Inside the LXC, edit `/etc/dieengs/devices.yaml`, restart with `systemctl restart dieengs`, or check adapter health with:
+
+```bash
+dieengs doctor
+dieengs scan --timeout 5
+```
+
+To update an existing LXC installation without overwriting `/etc/dieengs/`:
+
+```bash
+bash /opt/dieengs/lxc/install.sh --update
+```
+
+---
+
+## Quick start (Docker)
+
+Clone the repo and build the container on a Linux host or Proxmox VM with `bluez` installed:
 
 ```bash
 git clone https://github.com/cwmoriarty/dieengs.git
@@ -39,6 +72,8 @@ Or run it with Docker Compose after you edit `devices.yaml`:
 ```bash
 docker compose up -d
 ```
+
+For Proxmox VMs, pass your USB Bluetooth adapter into the VM (**Hardware > Add > USB Device**), install `bluez` and Docker inside the VM, check `bluetoothctl list`, and run `docker compose up -d`.
 
 ---
 
@@ -89,42 +124,9 @@ curl -X POST http://localhost:8000/devices/desk_led_strip/brightness \
 
 ---
 
-## Proxmox VE Bluetooth passthrough
-
-On Linux, `bleak` talks to the host `bluetoothd` daemon over `/run/dbus/system_bus_socket`. Pick one of three layouts on Proxmox VE.
-
-### Option A: Docker inside a Proxmox VM (recommended)
-
-1. Plug your USB Bluetooth dongle into the Proxmox host.
-2. In the Proxmox Web UI, open your Linux VM and add **Hardware > USB Device**.
-3. Inside the VM, install BlueZ and Docker:
-   ```bash
-   sudo apt update && sudo apt install -y bluez docker.io docker-compose-v2
-   sudo systemctl enable --now bluetooth
-   bluetoothctl list
-   ```
-4. Check that `hci0` appears in `bluetoothctl list`, then run `docker compose up -d`.
-
-### Option B: Native Python inside a Proxmox LXC
-
-1. Run `lsusb` on the Proxmox host to find your adapter bus and device numbers (for example `001` and `004`).
-2. Create a privileged Debian 12 LXC and pass the USB node in `/etc/pve/lxc/<CTID>.conf`:
-   ```ini
-   dev0: /dev/bus/usb/001/004,mode=0666
-   ```
-3. Inside the LXC, install `bluez` and Python 3.12. Install DieEngs with `uv` or `pip`, then run `uvicorn app:app --host 0.0.0.0 --port 8000` under `systemd`.
-
-### Option C: Docker inside a Proxmox LXC
-
-1. Enable `features: nesting=1,keyctl=1` in the LXC config.
-2. Pass the USB Bluetooth device into the LXC and run `bluetoothd` inside that LXC (`bluetoothctl list` must show `hci0`).
-3. Start the DieEngs Docker container inside the LXC with `/run/dbus:/run/dbus:ro`.
-
----
-
 ## Contribute a YAML device profile
 
-You can add support for your own BLE device without writing Python. See [CONTRIBUTING.md](CONTRIBUTING.md) for full `btsnoop_hci.log` and nRF Connect capture steps.
+You can add support for your own BLE device without writing Python. See [CONTRIBUTING.md](CONTRIBUTING.md) for `btsnoop_hci.log` and nRF Connect capture steps.
 
 1. Copy [drivers/profile.template.yaml](drivers/profile.template.yaml) to `drivers/yaml/<brand>_<model>.yaml`.
 2. Fill in `id`, `name`, `characteristic_uuid`, and `commands`.
@@ -135,7 +137,7 @@ python cli.py validate-drivers
 pytest -v
 ```
 
-4. Open a pull request with your YAML file.
+4. Open a pull request with your YAML file, or open a **Share a BLE Device Capture** issue if you do not use Git.
 
 ---
 

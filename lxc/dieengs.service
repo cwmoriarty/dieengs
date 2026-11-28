@@ -1,0 +1,15 @@
+[Unit]
+Description=DieEngs BLE to HTTP and MQTT Bridge
+After=network-online.target dbus.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/dieengs
+EnvironmentFile=-/etc/dieengs/dieengs.env
+ExecStart=/bin/sh -c 'exec /opt/dieengs/.venv/bin/uvicorn app:app --host "${DIEENGS_HOST:-0.0.0.0}" --port "${DIEENGS_PORT:-8000}"'
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

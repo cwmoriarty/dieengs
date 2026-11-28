@@ -5,8 +5,11 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.desloppify/
 tests/
+lxc/
 .github/
 .DS_Store
 README.md
+CONTRIBUTING.md
 docker-compose.yml

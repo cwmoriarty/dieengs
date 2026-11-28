@@ -3,11 +3,14 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import os
 import re
+import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import bleak
@@ -19,6 +22,10 @@ _MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$")
 _SHORT_UUID_RE = re.compile(r"^[0-9A-Fa-f]{4}([0-9A-Fa-f]{4})?$")
 _BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
 _MS_PER_SECOND = 1000
+_HOST_DBUS_SOCKET = Path("/run/host-dbus/system_bus_socket")
+_DEFAULT_DBUS_SOCKET = Path("/run/dbus/system_bus_socket")
+_PROC_UID_MAP = Path("/proc/self/uid_map")
+_SYS_BLUETOOTH = Path("/sys/class/bluetooth")
 
 
 class BLEError(Exception):
@@ -72,6 +79,119 @@ def parse_hex_payload(payload_hex: str) -> bytes:
         return bytes.fromhex(cleaned)
     except ValueError as exc:
         raise ValueError(f"Invalid hex payload '{payload_hex}': {exc}") from exc
+
+
+def resolve_host_uid(euid: int, uid_map_text: str) -> int:
+    """Map an in-container UID to its outside host UID using /proc/self/uid_map."""
+    for raw_line in uid_map_text.splitlines():
+        parts = raw_line.split()
+        if len(parts) != 3:
+            continue
+        try:
+            ns_start, host_start, length = int(parts[0]), int(parts[1]), int(parts[2])
+        except ValueError:
+            continue
+        if ns_start <= euid < ns_start + length:
+            return host_start + (euid - ns_start)
+    return euid
+
+
+def _extract_dbus_socket_path(bus_address: str | None, *, host_socket: Path, default_socket: Path) -> Path:
+    if bus_address:
+        for part in bus_address.split(";"):
+            if part.startswith("unix:"):
+                for kv in part[5:].split(","):
+                    if kv.startswith("path="):
+                        return Path(kv[5:])
+    if host_socket.exists():
+        return host_socket
+    return default_socket
+
+
+def configure_lxc_dbus_env(
+    *,
+    platform_name: str | None = None,
+    euid: int | None = None,
+    uid_map_path: Path = _PROC_UID_MAP,
+    host_socket: Path = _HOST_DBUS_SOCKET,
+) -> dict[str, str]:
+    """Auto-configure DBUS_SYSTEM_BUS_ADDRESS and BLEAK_DBUS_AUTH_UID inside Linux LXCs."""
+    applied: dict[str, str] = {}
+    if (platform_name or sys.platform) != "linux":
+        return applied
+
+    if "DBUS_SYSTEM_BUS_ADDRESS" not in os.environ and host_socket.exists():
+        addr = f"unix:path={host_socket}"
+        os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = addr
+        applied["DBUS_SYSTEM_BUS_ADDRESS"] = addr
+
+    if "BLEAK_DBUS_AUTH_UID" not in os.environ and uid_map_path.is_file():
+        current_euid = os.geteuid() if euid is None else euid
+        try:
+            host_uid = resolve_host_uid(current_euid, uid_map_path.read_text(encoding="utf-8"))
+        except OSError:
+            host_uid = current_euid
+        if host_uid != current_euid:
+            os.environ["BLEAK_DBUS_AUTH_UID"] = str(host_uid)
+            applied["BLEAK_DBUS_AUTH_UID"] = str(host_uid)
+
+    return applied
+
+
+def inspect_ble_environment(
+    *,
+    platform_name: str | None = None,
+    euid: int | None = None,
+    uid_map_path: Path = _PROC_UID_MAP,
+    host_socket: Path = _HOST_DBUS_SOCKET,
+    default_socket: Path = _DEFAULT_DBUS_SOCKET,
+    sys_bluetooth: Path = _SYS_BLUETOOTH,
+) -> dict[str, Any]:
+    """Inspect D-Bus socket, user-namespace UID mapping, and visible BLE controllers."""
+    plat = platform_name or sys.platform
+    if plat != "linux":
+        return {
+            "platform": plat,
+            "dbus_ready": True,
+            "dbus_socket": None,
+            "unprivileged_lxc": False,
+            "host_uid": None,
+            "bleak_dbus_auth_uid": os.getenv("BLEAK_DBUS_AUTH_UID"),
+            "controllers": [],
+        }
+
+    configure_lxc_dbus_env(
+        platform_name=plat,
+        euid=euid,
+        uid_map_path=uid_map_path,
+        host_socket=host_socket,
+    )
+    socket_path = _extract_dbus_socket_path(
+        os.getenv("DBUS_SYSTEM_BUS_ADDRESS"),
+        host_socket=host_socket,
+        default_socket=default_socket,
+    )
+    current_euid = os.geteuid() if euid is None else euid
+    host_uid = current_euid
+    if uid_map_path.is_file():
+        try:
+            host_uid = resolve_host_uid(current_euid, uid_map_path.read_text(encoding="utf-8"))
+        except OSError:
+            host_uid = current_euid
+
+    controllers: list[str] = []
+    if sys_bluetooth.is_dir():
+        controllers = sorted(p.name for p in sys_bluetooth.iterdir() if p.name.startswith("hci"))
+
+    return {
+        "platform": plat,
+        "dbus_ready": socket_path.exists(),
+        "dbus_socket": str(socket_path),
+        "unprivileged_lxc": host_uid != current_euid,
+        "host_uid": host_uid,
+        "bleak_dbus_auth_uid": os.getenv("BLEAK_DBUS_AUTH_UID"),
+        "controllers": controllers,
+    }
 
 
 @dataclass(frozen=True)
@@ -233,6 +353,7 @@ class BLEManager:
         return self._scan_pause_count
 
     async def start(self) -> None:
+        configure_lxc_dbus_env()
         if self._worker_task is not None and not self._worker_task.done():
             return
         if self._pending_writes == 0:

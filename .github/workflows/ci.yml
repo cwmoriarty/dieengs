@@ -16,6 +16,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Lint LXC shell scripts
+        run: |
+          bash -n lxc/pve-create-lxc.sh lxc/install.sh
+          shellcheck lxc/pve-create-lxc.sh lxc/install.sh
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install ".[dev]"
       - name: Validate drivers

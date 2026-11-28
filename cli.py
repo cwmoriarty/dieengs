@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from config import Settings
-from core.ble_manager import BLEError, BLEManager
+from core.ble_manager import BLEError, BLEManager, inspect_ble_environment
 from core.registry import DeviceRegistry, RawWriteRequest, UnknownDeviceError, execute_raw_write
 from drivers.base import DriverError
 from drivers.loader import load_driver_registry
@@ -106,6 +106,8 @@ def build_parser() -> argparse.ArgumentParser:
     val_p = sub.add_parser("validate-drivers", help="Check all YAML profiles and Python plugins")
     val_p.add_argument("--export-schema", type=Path, default=None)
 
+    sub.add_parser("doctor", help="Check BLE/D-Bus environment, LXC mapping, and config")
+
     raw_p = sub.add_parser("raw", help="Send a Tier 1 raw GATT write")
     raw_p.add_argument("--mac", required=True)
     raw_p.add_argument("--uuid", required=True)
@@ -138,6 +140,24 @@ def main(argv: list[str] | None = None) -> int:
                 cmds = ", ".join(meta.commands.keys())
                 print(f"  - [{meta.tier}] {meta.id}: {meta.name} ({cmds})")
             return 0
+
+        if args.subcommand == "doctor":
+            env_info = inspect_ble_environment()
+            registry = load_driver_registry(
+                yaml_dir=settings.yaml_drivers_dir,
+                plugins_dir=settings.plugins_dir,
+                extra_dir=settings.extra_drivers_dir,
+            )
+            devices = DeviceRegistry.load(settings.devices_file, registry)
+            report = {
+                "status": "ok" if env_info["dbus_ready"] else "error",
+                "environment": env_info,
+                "drivers_loaded": len(registry),
+                "devices_loaded": len(devices),
+                "devices_file": str(settings.devices_file),
+            }
+            print(json.dumps(report, indent=2))
+            return 0 if env_info["dbus_ready"] else 1
 
         result = asyncio.run(_run_ble_action(settings, args))
         print(json.dumps(result, indent=2))

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
-from core.ble_manager import BLEError, BLETimeoutError
+from core.ble_manager import BLEError, BLETimeoutError, inspect_ble_environment
 from core.registry import RawWriteRequest, UnknownDeviceError, execute_raw_write
 from drivers.base import InvalidCommandParamsError, UnknownCommandError, UnknownDriverError
 
@@ -91,8 +91,10 @@ def _map_execution_error(exc: Exception) -> HTTPException:
 async def health(request: Request) -> dict[str, Any]:
     ble_manager = request.app.state.ble_manager
     mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
+    env_info = inspect_ble_environment()
     return {
-        "status": "ok",
+        "status": "ok" if env_info["dbus_ready"] else "degraded",
+        "dbus_ready": env_info["dbus_ready"],
         "queue_depth": ble_manager.queue_depth,
         "scanning": ble_manager.is_scanning,
         "mqtt_enabled": mqtt_bridge is not None,

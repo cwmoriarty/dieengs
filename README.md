@@ -23,10 +23,10 @@ Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-
 ## Browser setup (no SSH or YAML editing)
 
 1. Open `http://<SERVER_IP>:8000` in any browser on your phone or computer.
-2. Click **Scan Nearby**. DieEngs puts recognized actuators at the top and folds phones and laptops into a background list.
-3. Click **Set Up in 1 Tap** next to any ready device (such as SwitchBot, SOMA, AM43, IDÅSEN, Govee, or ELK-BLEDOM) and save a name.
-4. For unknown or future BLE hardware, click **Inspect & Build Driver** to list writable GATT characteristics, test hex payloads live, and save a new YAML profile.
-5. Click **Shortcuts & API** on any saved device card to copy ready-to-use Apple Shortcuts, `curl`, and MQTT snippets.
+2. Click **Scan nearby**. DieEngs puts recognized actuators at the top and folds phones and laptops into a background list.
+3. Click **Test** to pulse a ready device (like SwitchBot, SOMA, AM43, IDÅSEN, or Govee). Click **Set up** to save it.
+4. For unknown hardware, click **Inspect and build profile** to list writable GATT characteristics, test hex bytes, and save YAML.
+5. Click **Shortcuts and API** on any saved device card to copy ready-to-use Apple Shortcuts, `curl`, and MQTT snippets.
 
 ---
 

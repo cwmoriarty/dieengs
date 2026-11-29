@@ -8,10 +8,15 @@ from drivers.base import (
     CommandDescriptor,
     DriverMatchSpec,
     DriverMetadata,
-    InvalidCommandParamsError,
     ParamDescriptor,
     UnknownCommandError,
 )
+
+_STATIC_OPCODES: dict[str, tuple[int, bytes]] = {
+    "open": (0x0D, b"\x00"),
+    "close": (0x0D, b"\x64"),
+    "stop": (0x0A, b"\xcc"),
+}
 
 
 class Am43BlindsPlugin(BaseDriverPlugin):
@@ -44,6 +49,7 @@ class Am43BlindsPlugin(BaseDriverPlugin):
             vendor=self.vendor,
             model=self.model,
             description=self.description,
+            custom=self.custom,
             match=DriverMatchSpec(
                 name_prefixes=["AM43", "Blind Engine", "BF-30"],
                 service_uuids=["0000fe50-0000-1000-8000-00805f9b34fb", self.characteristic_uuid],
@@ -74,31 +80,13 @@ class Am43BlindsPlugin(BaseDriverPlugin):
         params: dict[str, Any] | None = None,
     ) -> list[GattWriteStep]:
         args = dict(params or {})
-        if command == "open":
-            if args:
-                raise InvalidCommandParamsError("Command 'open' takes no parameters.")
-            packet = self.pack_command(0x0D, b"\x00")
-        elif command == "close":
-            if args:
-                raise InvalidCommandParamsError("Command 'close' takes no parameters.")
-            packet = self.pack_command(0x0D, b"\x64")
-        elif command == "stop":
-            if args:
-                raise InvalidCommandParamsError("Command 'stop' takes no parameters.")
-            packet = self.pack_command(0x0A, b"\xcc")
+        static_spec = _STATIC_OPCODES.get(command)
+        if static_spec is not None:
+            self.check_keys(args, set())
+            packet = self.pack_command(static_spec[0], static_spec[1])
         elif command == "position":
-            extra = set(args.keys()) - {"position"}
-            if extra:
-                raise InvalidCommandParamsError(f"Unknown parameters: {', '.join(sorted(extra))}")
-            raw = args.get("position", 50)
-            if isinstance(raw, bool):
-                raise InvalidCommandParamsError("Parameter 'position' must be an integer.")
-            try:
-                pos = int(raw)
-            except (TypeError, ValueError) as exc:
-                raise InvalidCommandParamsError("Parameter 'position' must be an integer.") from exc
-            if pos < 0 or pos > 100:
-                raise InvalidCommandParamsError("Parameter 'position' must be between 0 and 100.")
+            self.check_keys(args, {"position"})
+            pos = self.require_int(args, "position", 0, 100, default=50)
             packet = self.pack_command(0x0D, bytes([pos]))
         else:
             raise UnknownCommandError(f"Driver '{self.driver_id}' has no command '{command}'.")

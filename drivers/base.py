@@ -82,6 +82,7 @@ class DriverMetadata(BaseModel):
     vendor: str = "Generic"
     model: str = "Unknown"
     description: str = ""
+    custom: bool = False
     match: DriverMatchSpec = Field(default_factory=DriverMatchSpec)
     commands: dict[str, CommandDescriptor] = Field(default_factory=dict)
 
@@ -91,6 +92,7 @@ class BaseDriver(ABC):
 
     driver_id: str
     tier: Literal["yaml", "plugin"]
+    custom: bool = False
 
     @abstractmethod
     def metadata(self) -> DriverMetadata:
@@ -126,3 +128,35 @@ class BaseDriverPlugin(BaseDriver, ABC):
     vendor: str = "Community"
     model: str = "Custom"
     description: str = ""
+
+    @staticmethod
+    def check_keys(params: dict[str, Any], allowed: set[str]) -> None:
+        extra = set(params.keys()) - allowed
+        if extra:
+            raise InvalidCommandParamsError(f"Unknown parameters: {', '.join(sorted(extra))}")
+
+    @staticmethod
+    def require_int(
+        params: dict[str, Any],
+        key: str,
+        min_val: int,
+        max_val: int,
+        *,
+        default: int | None = None,
+    ) -> int:
+        raw = params.get(key, default)
+        if raw is None:
+            raise InvalidCommandParamsError(f"Missing required parameter '{key}'.")
+        if isinstance(raw, bool):
+            raise InvalidCommandParamsError(f"Parameter '{key}' must be an integer.")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise InvalidCommandParamsError(f"Parameter '{key}' must be an integer.") from exc
+        if isinstance(raw, float) and not raw.is_integer():
+            raise InvalidCommandParamsError(f"Parameter '{key}' must be an integer.")
+        if value < min_val or value > max_val:
+            raise InvalidCommandParamsError(
+                f"Parameter '{key}'={value} must be between {min_val} and {max_val}."
+            )
+        return value

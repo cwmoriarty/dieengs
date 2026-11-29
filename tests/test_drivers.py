@@ -70,8 +70,9 @@ def test_starter_drivers_load_and_encode_correctly() -> None:
     assert on.payload == bytes.fromhex("570101")
     assert off.payload == bytes.fromhex("570102")
 
-    # SwitchBot Curtain templated position
+    # SwitchBot Curtain templated position and stop alias
     curtain = registry.get("switchbot_curtain")
+    assert curtain.build_steps("stop")[0].payload == bytes.fromhex("570f450100ff")
     pos_step = curtain.build_steps("position", {"position": 50})[0]
     assert pos_step.payload == bytes.fromhex("570f450105ff32")
 

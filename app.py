@@ -27,7 +27,7 @@ def create_app(
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
 
-    custom_drivers_dir = cfg.extra_drivers_dir or (cfg.devices_file.parent / "custom_drivers")
+    custom_drivers_dir = cfg.resolved_extra_drivers_dir
     driver_registry = load_driver_registry(
         yaml_dir=cfg.yaml_drivers_dir,
         plugins_dir=cfg.plugins_dir,

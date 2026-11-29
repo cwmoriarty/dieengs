@@ -1,10 +1,36 @@
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 _BASE_DIR = Path(__file__).resolve().parent
+_DEFAULT_LXC_ENV_FILE = Path("/etc/dieengs/dieengs.env")
+
+
+def load_dotenv_file(env_path: Path | None = None) -> None:
+    """Load simple KEY=VALUE lines into os.environ without shell evaluation."""
+    target = env_path or Path(os.getenv("DIEENGS_ENV_FILE", str(_DEFAULT_LXC_ENV_FILE)))
+    if not target.is_file():
+        return
+    try:
+        lines = target.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in {'"', "'"}:
+            val = val[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = val
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -14,18 +40,36 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _env_float(name: str, default: float) -> float:
+def _env_float(name: str, default: float, *, min_val: float | None = None, max_val: float | None = None) -> float:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
         return default
-    return float(raw)
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"Environment variable {name}={raw!r} must be a number.") from exc
+    if not math.isfinite(val):
+        raise ValueError(f"Environment variable {name}={raw!r} must be finite.")
+    if min_val is not None and val < min_val:
+        raise ValueError(f"Environment variable {name}={val} must be >= {min_val}.")
+    if max_val is not None and val > max_val:
+        raise ValueError(f"Environment variable {name}={val} must be <= {max_val}.")
+    return val
 
 
-def _env_int(name: str, default: int) -> int:
+def _env_int(name: str, default: int, *, min_val: int | None = None, max_val: int | None = None) -> int:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
         return default
-    return int(raw)
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"Environment variable {name}={raw!r} must be an integer.") from exc
+    if min_val is not None and val < min_val:
+        raise ValueError(f"Environment variable {name}={val} must be >= {min_val}.")
+    if max_val is not None and val > max_val:
+        raise ValueError(f"Environment variable {name}={val} must be <= {max_val}.")
+    return val
 
 
 @dataclass(frozen=True)
@@ -54,8 +98,14 @@ class Settings:
     mqtt_prefix: str = "dieengs"
     log_level: str = "INFO"
 
+    @property
+    def resolved_extra_drivers_dir(self) -> Path:
+        """Directory used to load and save user-created YAML/plugin drivers."""
+        return self.extra_drivers_dir or (self.devices_file.parent / "custom_drivers")
+
     @classmethod
     def from_env(cls) -> Settings:
+        load_dotenv_file()
         mqtt_host = os.getenv("DIEENGS_MQTT_HOST") or None
         mqtt_enabled_raw = os.getenv("DIEENGS_MQTT_ENABLED")
         if mqtt_enabled_raw is not None:
@@ -69,7 +119,7 @@ class Settings:
 
         return cls(
             host=os.getenv("DIEENGS_HOST", "127.0.0.1"),
-            port=_env_int("DIEENGS_PORT", 8000),
+            port=_env_int("DIEENGS_PORT", 8000, min_val=1, max_val=65535),
             api_key=api_key.strip() if api_key and api_key.strip() else None,
             devices_file=Path(os.getenv("DIEENGS_DEVICES_FILE", str(_BASE_DIR / "devices.yaml"))),
             yaml_drivers_dir=Path(
@@ -78,16 +128,16 @@ class Settings:
             plugins_dir=Path(
                 os.getenv("DIEENGS_PLUGINS_DIR", str(_BASE_DIR / "drivers" / "plugins"))
             ),
-            extra_drivers_dir=Path(extra_dir_raw) if extra_dir_raw else None,
+            extra_drivers_dir=Path(extra_dir_raw) if extra_dir_raw and extra_dir_raw.strip() else None,
             ble_adapter=adapter.strip() if adapter and adapter.strip() else None,
-            ble_connect_timeout=_env_float("DIEENGS_BLE_CONNECT_TIMEOUT", 10.0),
-            ble_write_timeout=_env_float("DIEENGS_BLE_WRITE_TIMEOUT", 5.0),
-            ble_scan_timeout=_env_float("DIEENGS_BLE_SCAN_TIMEOUT", 5.0),
-            ble_retries=_env_int("DIEENGS_BLE_RETRIES", 2),
-            ble_retry_backoff=_env_float("DIEENGS_BLE_RETRY_BACKOFF", 0.5),
+            ble_connect_timeout=_env_float("DIEENGS_BLE_CONNECT_TIMEOUT", 10.0, min_val=0.5, max_val=30.0),
+            ble_write_timeout=_env_float("DIEENGS_BLE_WRITE_TIMEOUT", 5.0, min_val=0.5, max_val=30.0),
+            ble_scan_timeout=_env_float("DIEENGS_BLE_SCAN_TIMEOUT", 5.0, min_val=0.2, max_val=30.0),
+            ble_retries=_env_int("DIEENGS_BLE_RETRIES", 2, min_val=0, max_val=5),
+            ble_retry_backoff=_env_float("DIEENGS_BLE_RETRY_BACKOFF", 0.5, min_val=0.0, max_val=10.0),
             mqtt_enabled=mqtt_enabled,
             mqtt_host=mqtt_host,
-            mqtt_port=_env_int("DIEENGS_MQTT_PORT", 1883),
+            mqtt_port=_env_int("DIEENGS_MQTT_PORT", 1883, min_val=1, max_val=65535),
             mqtt_username=os.getenv("DIEENGS_MQTT_USERNAME") or None,
             mqtt_password=os.getenv("DIEENGS_MQTT_PASSWORD") or None,
             mqtt_tls=_env_bool("DIEENGS_MQTT_TLS", False),

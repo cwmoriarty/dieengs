@@ -9,18 +9,34 @@ from typing import Any
 
 from config import Settings
 from core.ble_manager import BLEError, BLEManager, inspect_ble_environment
+from core.fingerprints import fingerprint_device, sort_scanned_devices
 from core.registry import DeviceRegistry, RawWriteRequest, UnknownDeviceError, execute_raw_write
-from drivers.base import DriverError
+from drivers.base import BaseDriver, DriverError
 from drivers.loader import load_driver_registry
 from drivers.schema import export_json_schema
 
 
-def _parse_kv_params(items: list[str]) -> dict[str, Any]:
+def _parse_kv_params(
+    items: list[str],
+    *,
+    driver: BaseDriver | None = None,
+    command: str | None = None,
+) -> dict[str, Any]:
+    param_types: dict[str, str] = {}
+    if driver is not None and command is not None:
+        cmd_meta = driver.metadata().commands.get(command)
+        if cmd_meta is not None:
+            param_types = {k: v.type for k, v in cmd_meta.params.items()}
+
     params: dict[str, Any] = {}
     for raw in items:
         if "=" not in raw:
             raise ValueError(f"Invalid --param '{raw}'. Expected key=value.")
         key, val = raw.split("=", 1)
+        expected_type = param_types.get(key)
+        if expected_type in {"hex", "enum"}:
+            params[key] = val
+            continue
         try:
             params[key] = json.loads(val)
         except json.JSONDecodeError:
@@ -39,29 +55,6 @@ async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[
     )
     await ble.start()
     try:
-        if args.subcommand == "scan":
-            res = await ble.scan(timeout=args.timeout, adapter=ble.adapter)
-            return {
-                "count": len(res.devices),
-                "duration_ms": res.duration_ms,
-                "devices": [
-                    {
-                        "mac": d.mac,
-                        "name": d.name,
-                        "rssi": d.rssi,
-                        "service_uuids": d.service_uuids,
-                    }
-                    for d in res.devices
-                ],
-            }
-
-        drivers = load_driver_registry(
-            yaml_dir=settings.yaml_drivers_dir,
-            plugins_dir=settings.plugins_dir,
-            extra_dir=settings.extra_drivers_dir,
-        )
-        devices = DeviceRegistry.load(settings.devices_file, drivers)
-
         if args.subcommand == "raw":
             req = RawWriteRequest(
                 mac=args.mac,
@@ -79,7 +72,39 @@ async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[
                 "duration_ms": raw_res.duration_ms,
             }
 
-        params = _parse_kv_params(args.param)
+        drivers = load_driver_registry(
+            yaml_dir=settings.yaml_drivers_dir,
+            plugins_dir=settings.plugins_dir,
+            extra_dir=settings.resolved_extra_drivers_dir,
+        )
+
+        if args.subcommand == "scan":
+            res = await ble.scan(timeout=args.timeout, adapter=ble.adapter)
+            existing_map: dict[str, str] = {}
+            if settings.devices_file.is_file():
+                try:
+                    existing_map = DeviceRegistry.load(settings.devices_file, drivers).mac_to_name_map()
+                except DriverError:
+                    existing_map = {}
+            enriched = [
+                {
+                    "mac": d.mac,
+                    "name": d.name,
+                    "rssi": d.rssi,
+                    "service_uuids": d.service_uuids,
+                    "fingerprint": fingerprint_device(d, drivers, existing_map),
+                }
+                for d in res.devices
+            ]
+            return {
+                "count": len(enriched),
+                "duration_ms": res.duration_ms,
+                "devices": sort_scanned_devices(enriched),
+            }
+
+        devices = DeviceRegistry.load(settings.devices_file, drivers)
+        resolved_target = devices.get(args.device)
+        params = _parse_kv_params(args.param, driver=resolved_target.driver, command=args.command)
         resolved, trig_res = await devices.trigger(ble, args.device, args.command, params or None)
         return {
             "status": "ok",
@@ -99,7 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dieengs", description="DieEngs BLE bridge CLI")
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
-    scan_p = sub.add_parser("scan", help="Scan for nearby BLE devices")
+    scan_p = sub.add_parser("scan", help="Scan and fingerprint nearby BLE devices")
     scan_p.add_argument("--timeout", type=float, default=5.0)
     scan_p.add_argument("--adapter", type=str, default=None)
 
@@ -113,25 +138,27 @@ def build_parser() -> argparse.ArgumentParser:
     raw_p.add_argument("--uuid", required=True)
     raw_p.add_argument("--hex", required=True)
     raw_p.add_argument("--response", action="store_true")
+    raw_p.add_argument("--adapter", type=str, default=None)
 
     trig_p = sub.add_parser("trigger", help="Run a command on a device from devices.yaml")
     trig_p.add_argument("device")
     trig_p.add_argument("command")
     trig_p.add_argument("--param", action="append", default=[], help="key=value parameter")
+    trig_p.add_argument("--adapter", type=str, default=None)
 
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    settings = Settings.from_env()
 
     try:
+        settings = Settings.from_env()
         if args.subcommand == "validate-drivers":
             registry = load_driver_registry(
                 yaml_dir=settings.yaml_drivers_dir,
                 plugins_dir=settings.plugins_dir,
-                extra_dir=settings.extra_drivers_dir,
+                extra_dir=settings.resolved_extra_drivers_dir,
             )
             if args.export_schema is not None:
                 export_json_schema(args.export_schema)
@@ -146,18 +173,20 @@ def main(argv: list[str] | None = None) -> int:
             registry = load_driver_registry(
                 yaml_dir=settings.yaml_drivers_dir,
                 plugins_dir=settings.plugins_dir,
-                extra_dir=settings.extra_drivers_dir,
+                extra_dir=settings.resolved_extra_drivers_dir,
             )
             devices = DeviceRegistry.load(settings.devices_file, registry)
+            ready = bool(env_info["dbus_ready"] and env_info.get("adapter_present", True))
             report = {
-                "status": "ok" if env_info["dbus_ready"] else "error",
+                "status": "ok" if ready else "error",
                 "environment": env_info,
                 "drivers_loaded": len(registry),
                 "devices_loaded": len(devices),
                 "devices_file": str(settings.devices_file),
+                "custom_drivers_dir": str(settings.resolved_extra_drivers_dir),
             }
             print(json.dumps(report, indent=2))
-            return 0 if env_info["dbus_ready"] else 1
+            return 0 if ready else 1
 
         result = asyncio.run(_run_ble_action(settings, args))
         print(json.dumps(result, indent=2))

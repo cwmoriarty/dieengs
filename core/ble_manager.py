@@ -44,6 +44,14 @@ class BLEWriteError(BLEError):
     """GATT characteristic write failed."""
 
 
+class BLEQueueFullError(BLEError):
+    """Raised when too many BLE operations are already queued."""
+
+
+MAX_PAYLOAD_BYTES = 512
+MAX_QUEUE_DEPTH = 64
+
+
 def normalize_mac(address: str) -> str:
     """Validate and normalize a BLE MAC address or CoreBluetooth UUID."""
     cleaned = address.strip()
@@ -76,21 +84,21 @@ def parse_hex_payload(payload_hex: str) -> bytes:
     if not cleaned:
         raise ValueError("payload_hex must not be empty.")
     try:
-        return bytes.fromhex(cleaned)
+        data = bytes.fromhex(cleaned)
     except ValueError as exc:
         raise ValueError(f"Invalid hex payload '{payload_hex}': {exc}") from exc
+    if len(data) > MAX_PAYLOAD_BYTES:
+        raise ValueError(f"Hex payload exceeds {MAX_PAYLOAD_BYTES}-byte GATT safety limit.")
+    return data
 
 
 def resolve_host_uid(euid: int, uid_map_text: str) -> int:
     """Map an in-container UID to its outside host UID using /proc/self/uid_map."""
     for raw_line in uid_map_text.splitlines():
         parts = raw_line.split()
-        if len(parts) != 3:
+        if len(parts) != 3 or not all(part.isdigit() for part in parts):
             continue
-        try:
-            ns_start, host_start, length = int(parts[0]), int(parts[1]), int(parts[2])
-        except ValueError:
-            continue
+        ns_start, host_start, length = int(parts[0]), int(parts[1]), int(parts[2])
         if ns_start <= euid < ns_start + length:
             return host_start + (euid - ns_start)
     return euid
@@ -153,6 +161,7 @@ def inspect_ble_environment(
         return {
             "platform": plat,
             "dbus_ready": True,
+            "adapter_present": True,
             "dbus_socket": None,
             "unprivileged_lxc": False,
             "host_uid": None,
@@ -182,10 +191,13 @@ def inspect_ble_environment(
     controllers: list[str] = []
     if sys_bluetooth.is_dir():
         controllers = sorted(p.name for p in sys_bluetooth.iterdir() if p.name.startswith("hci"))
+    uses_host_dbus = socket_path == host_socket
+    adapter_present = socket_path.exists() and (uses_host_dbus or not sys_bluetooth.is_dir() or bool(controllers))
 
     return {
         "platform": plat,
         "dbus_ready": socket_path.exists(),
+        "adapter_present": adapter_present,
         "dbus_socket": str(socket_path),
         "unprivileged_lxc": host_uid != current_euid,
         "host_uid": host_uid,
@@ -255,6 +267,7 @@ class _QueuedTask:
     future: asyncio.Future[Any] = field(compare=False)
     runner: Callable[[], Awaitable[Any]] = field(compare=False)
     counted_write: bool = field(default=False, compare=False)
+    running: bool = field(default=False, compare=False)
 
 
 def _normalize_service_data(raw_sd: Any) -> dict[str, str]:
@@ -353,6 +366,7 @@ class BLEManager:
         scan_timeout: float = 5.0,
         retries: int = 2,
         retry_backoff: float = 0.5,
+        max_queue_size: int = MAX_QUEUE_DEPTH,
         client_factory: Callable[..., Any] | None = None,
         scanner_factory: Callable[..., Any] | None = None,
     ) -> None:
@@ -362,6 +376,7 @@ class BLEManager:
         self.scan_timeout = scan_timeout
         self.retries = max(0, retries)
         self.retry_backoff = max(0.0, retry_backoff)
+        self.max_queue_size = max(1, max_queue_size)
         self._client_factory = client_factory
         self._scanner_factory = scanner_factory
 
@@ -374,6 +389,7 @@ class BLEManager:
         self._writes_clear.set()
         self._is_scanning = False
         self._scan_pause_count = 0
+        self._inflight_scans: dict[str | None, asyncio.Task[BleScanResult]] = {}
 
     @property
     def queue_depth(self) -> int:
@@ -535,23 +551,50 @@ class BLEManager:
         timeout: float | None = None,
         adapter: str | None = None,
     ) -> BleScanResult:
-        scan_seconds = self.scan_timeout if timeout is None else max(0.2, min(timeout, 30.0))
         effective_adapter = adapter or self.adapter
-        started = time.perf_counter()
-        discovered: dict[str, DiscoveredDevice] = {}
-        remaining = scan_seconds
+        existing = self._inflight_scans.get(effective_adapter)
+        if existing is not None and not existing.done():
+            return await asyncio.shield(existing)
 
-        while remaining > 0.05:
-            await self._writes_clear.wait()
-            slice_timeout = remaining
-            slice_devices, elapsed, interrupted = await self._enqueue(
+        task = asyncio.create_task(
+            self._run_bounded_scan(timeout=timeout, effective_adapter=effective_adapter)
+        )
+        self._inflight_scans[effective_adapter] = task
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if self._inflight_scans.get(effective_adapter) is task and task.done():
+                self._inflight_scans.pop(effective_adapter, None)
+
+    async def _run_bounded_scan(
+        self,
+        *,
+        timeout: float | None,
+        effective_adapter: str | None,
+    ) -> BleScanResult:
+        scan_seconds = self.scan_timeout if timeout is None else max(0.2, min(timeout, 30.0))
+        started = time.perf_counter()
+        deadline = started + scan_seconds
+        discovered: dict[str, DiscoveredDevice] = {}
+
+        while True:
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0.05:
+                break
+            try:
+                await asyncio.wait_for(self._writes_clear.wait(), timeout=remaining)
+            except TimeoutError:
+                break
+            slice_timeout = deadline - time.perf_counter()
+            if slice_timeout <= 0.05:
+                break
+            slice_devices, _, interrupted = await self._enqueue(
                 priority=1,
                 is_write=False,
                 runner=lambda r=slice_timeout: self._scan_slice(r, adapter=effective_adapter),
             )
             for dev in slice_devices:
                 discovered[dev.mac] = dev
-            remaining -= max(elapsed, 0.01)
             if not interrupted:
                 break
 
@@ -584,6 +627,10 @@ class BLEManager:
         is_write: bool,
         runner: Callable[[], Awaitable[Any]],
     ) -> Any:
+        if self._queue.qsize() >= self.max_queue_size:
+            raise BLEQueueFullError(
+                f"BLE queue is full ({self.max_queue_size} pending operations); try again shortly."
+            )
         await self.start()
         loop = asyncio.get_running_loop()
         future: asyncio.Future[Any] = loop.create_future()
@@ -601,7 +648,8 @@ class BLEManager:
         try:
             return await future
         except asyncio.CancelledError:
-            self._release_write_slot(item)
+            if not item.running:
+                self._release_write_slot(item)
             raise
 
     async def _worker_loop(self) -> None:
@@ -613,6 +661,7 @@ class BLEManager:
             try:
                 if item.future.cancelled():
                     continue
+                item.running = True
                 result = await item.runner()
                 if not item.future.done():
                     item.future.set_result(result)
@@ -653,6 +702,9 @@ class BLEManager:
                     max_retries + 1,
                     last_error,
                 )
+                if connected:
+                    # Do not replay GATT writes after connecting to avoid double-triggering toggles.
+                    break
             finally:
                 await self._safe_disconnect(client, mac)
 

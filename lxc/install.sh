@@ -7,6 +7,7 @@ set -euo pipefail
 
 APP_DIR="/opt/dieengs"
 CONFIG_DIR="/etc/dieengs"
+DEFAULT_REPO_URL="https://github.com/cwmoriarty/dieengs.git"
 REPO_URL=""
 API_KEY="${DIEENGS_API_KEY:-}"
 UPDATE_ONLY=0
@@ -58,6 +59,10 @@ if [[ ! -x /usr/local/bin/uv ]] && ! command -v uv >/dev/null 2>&1; then
 fi
 UV_BIN="$(command -v uv || echo /usr/local/bin/uv)"
 
+if [[ "$UPDATE_ONLY" -eq 1 && -z "$REPO_URL" ]]; then
+  REPO_URL="$DEFAULT_REPO_URL"
+fi
+
 if [[ -n "$REPO_URL" ]]; then
   if [[ -d "$APP_DIR/.git" ]]; then
     echo "==> Updating repository in $APP_DIR..."
@@ -65,8 +70,10 @@ if [[ -n "$REPO_URL" ]]; then
     git -C "$APP_DIR" reset --hard origin/main
   else
     echo "==> Cloning $REPO_URL into $APP_DIR..."
+    TMP_CLONE="$(mktemp -d)"
+    git clone --depth 1 "$REPO_URL" "$TMP_CLONE"
     rm -rf "$APP_DIR"
-    git clone --depth 1 "$REPO_URL" "$APP_DIR"
+    mv "$TMP_CLONE" "$APP_DIR"
   fi
 elif [[ ! -f "$APP_DIR/pyproject.toml" ]]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -89,22 +96,21 @@ if [[ ! -f "$CONFIG_DIR/devices.yaml" ]]; then
 fi
 
 if [[ ! -f "$CONFIG_DIR/dieengs.env" ]]; then
-  cp "$APP_DIR/lxc/dieengs.env.example" "$CONFIG_DIR/dieengs.env"
-  if [[ -n "$API_KEY" ]]; then
-    printf '\nDIEENGS_API_KEY=%s\n' "$API_KEY" >>"$CONFIG_DIR/dieengs.env"
-  fi
+  (
+    umask 077
+    cp "$APP_DIR/lxc/dieengs.env.example" "$CONFIG_DIR/dieengs.env"
+    if [[ -n "$API_KEY" ]]; then
+      printf '\nDIEENGS_API_KEY=%s\n' "$API_KEY" >>"$CONFIG_DIR/dieengs.env"
+    fi
+  )
   chmod 600 "$CONFIG_DIR/dieengs.env"
 fi
 
+# Safe wrapper: config.py loads /etc/dieengs/dieengs.env directly without shell evaluation.
 cat >/usr/local/bin/dieengs <<'EOF'
 #!/usr/bin/env sh
 set -eu
-if [ -f /etc/dieengs/dieengs.env ]; then
-  set -a
-  # shellcheck disable=SC1091
-  . /etc/dieengs/dieengs.env
-  set +a
-fi
+export DIEENGS_ENV_FILE="${DIEENGS_ENV_FILE:-/etc/dieengs/dieengs.env}"
 exec /opt/dieengs/.venv/bin/dieengs "$@"
 EOF
 chmod 755 /usr/local/bin/dieengs
@@ -118,7 +124,7 @@ systemctl daemon-reload
 systemctl enable --now dieengs.service
 systemctl restart dieengs.service
 
-PORT="$(grep -E '^DIEENGS_PORT=' "$CONFIG_DIR/dieengs.env" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+PORT="$(awk -F= '/^DIEENGS_PORT=/ {val=$2} END {print val}' "$CONFIG_DIR/dieengs.env" 2>/dev/null | tr -d '[:space:]"' || true)"
 PORT="${PORT:-8000}"
 
 echo "==> Waiting for DieEngs health endpoint on port $PORT..."

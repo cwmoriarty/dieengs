@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -214,8 +215,8 @@ class YamlCommandSpec(BaseModel):
     def _validate_command(self) -> YamlCommandSpec:
         if self.characteristic_uuid is not None:
             self.characteristic_uuid = normalize_uuid(self.characteristic_uuid)
-        if self.delay_after < 0:
-            raise ValueError("delay_after must be >= 0.")
+        if not math.isfinite(self.delay_after) or self.delay_after < 0 or self.delay_after > 10.0:
+            raise ValueError("delay_after must be between 0 and 10 seconds.")
 
         has_static = self.payload_hex is not None
         has_template = self.template_hex is not None
@@ -326,10 +327,12 @@ class YamlDriverProfile(BaseModel):
             )
         if self.characteristic_uuid is not None:
             self.characteristic_uuid = normalize_uuid(self.characteristic_uuid)
-        if self.connect_timeout is not None and self.connect_timeout <= 0:
-            raise ValueError("connect_timeout must be > 0.")
-        if self.retries is not None and self.retries < 0:
-            raise ValueError("retries must be >= 0.")
+        if self.connect_timeout is not None and (
+            not math.isfinite(self.connect_timeout) or self.connect_timeout <= 0 or self.connect_timeout > 30.0
+        ):
+            raise ValueError("connect_timeout must be > 0 and <= 30 seconds.")
+        if self.retries is not None and (self.retries < 0 or self.retries > 5):
+            raise ValueError("retries must be between 0 and 5.")
 
         for cmd_name, cmd_spec in self.commands.items():
             if not _ID_RE.match(cmd_name):

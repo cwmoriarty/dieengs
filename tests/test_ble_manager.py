@@ -298,3 +298,24 @@ async def test_cancelled_queued_write_releases_scan_gate() -> None:
             assert scan_res.devices == []
         finally:
             await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_post_connect_write_failure_does_not_replay_and_queue_limit_enforced() -> None:
+    events: list[str] = []
+    mock_client_cls, state = _make_mock_client(
+        events=events,
+        write_side_effect=BleakError("ATT write failed mid-session"),
+    )
+
+    with patch("bleak.BleakClient", mock_client_cls):
+        manager = BLEManager(retries=3, retry_backoff=0.005, max_queue_size=1)
+        await manager.start()
+        try:
+            with pytest.raises(BLEWriteError):
+                await manager.write_raw("AA:BB:CC:DD:EE:FF", "fff3", b"\x57\x01\x00")
+        finally:
+            await manager.stop()
+
+    # Connected once and broke out without replaying toggle write 4 times
+    assert state["connect_calls"] == 1

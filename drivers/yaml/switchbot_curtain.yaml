@@ -19,6 +19,9 @@ commands:
   pause:
     description: Stop curtain movement immediately
     payload_hex: "570f450100ff"
+  stop:
+    description: Stop curtain movement immediately
+    payload_hex: "570f450100ff"
   position:
     description: Move curtain to percentage position (0 = open, 100 = closed)
     template_hex: "570f450105ff{position:02x}"

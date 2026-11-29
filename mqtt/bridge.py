@@ -91,7 +91,6 @@ class MQTTBridge:
                         qos=1,
                         retain=True,
                     )
-                    await client.subscribe(f"{self.prefix}/raw/set")
                     await client.subscribe(f"{self.prefix}/+/set")
                     logger.info(
                         "Connected to MQTT broker %s:%d (prefix=%s)",
@@ -100,25 +99,43 @@ class MQTTBridge:
                         self.prefix,
                     )
 
-                    async for message in client.messages:
-                        if self._stop_event.is_set():
-                            break
-                        raw_payload = (
-                            message.payload
-                            if isinstance(message.payload, (bytes, bytearray))
-                            else str(message.payload).encode("utf-8")
-                        )
-                        result_topic, response_payload = await self.handle_message(
-                            str(message.topic),
-                            bytes(raw_payload),
-                        )
-                        if result_topic is not None:
-                            await client.publish(
-                                result_topic,
-                                payload=json.dumps(response_payload),
-                                qos=0,
-                                retain=False,
+                    try:
+                        async for message in client.messages:
+                            if self._stop_event.is_set():
+                                break
+                            if getattr(message, "retain", False):
+                                logger.warning(
+                                    "Ignoring retained MQTT command on %s to prevent unintended replay.",
+                                    message.topic,
+                                )
+                                continue
+                            raw_payload = (
+                                message.payload
+                                if isinstance(message.payload, (bytes, bytearray))
+                                else str(message.payload).encode("utf-8")
                             )
+                            result_topic, response_payload = await self.handle_message(
+                                str(message.topic),
+                                bytes(raw_payload),
+                            )
+                            if result_topic is not None:
+                                await client.publish(
+                                    result_topic,
+                                    payload=json.dumps(response_payload),
+                                    qos=0,
+                                    retain=False,
+                                )
+                    finally:
+                        if self._stop_event.is_set():
+                            try:
+                                await client.publish(
+                                    f"{self.prefix}/status",
+                                    payload="offline",
+                                    qos=1,
+                                    retain=True,
+                                )
+                            except Exception:
+                                logger.debug("Could not publish MQTT offline status during shutdown.")
             except asyncio.CancelledError:
                 self._connected = False
                 break

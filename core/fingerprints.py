@@ -510,12 +510,27 @@ TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
 )
 
 _SLUG_CLEAN_RE = re.compile(r"[^a-z0-9]+")
+_SLUG_OVERRIDES = {"govee_led_stub": "govee_light", "elk_bledom_led": "led_strip"}
+
+
+def signal_quality(rssi: int | None) -> str:
+    """Classify BLE RSSI into plain signal strength tiers."""
+    if rssi is None:
+        return "unknown"
+    if rssi >= -65:
+        return "strong"
+    if rssi >= -80:
+        return "fair"
+    return "weak"
 
 
 def _slugify(base: str, existing_names: set[str]) -> str:
-    slug = _SLUG_CLEAN_RE.sub("_", base.strip().lower()).strip("_") or "ble_device"
+    seed = _SLUG_OVERRIDES.get(base, base)
+    slug = _SLUG_CLEAN_RE.sub("_", seed.strip().lower()).strip("_") or "ble_device"
     if not slug[0].isalnum():
         slug = f"dev_{slug}"
+    if slug == "raw":
+        slug = "ble_raw_device"
     if slug not in existing_names:
         return slug
     idx = 2
@@ -524,11 +539,21 @@ def _slugify(base: str, existing_names: set[str]) -> str:
     return f"{slug}_{idx}"
 
 
+def _clean_product_title(brand: str, product: str) -> str:
+    """Avoid stuttering brand names when brand and product share a prefix."""
+    b_clean = brand.strip()
+    p_clean = product.strip()
+    if b_clean and p_clean.lower().startswith(b_clean.lower() + " "):
+        trimmed = p_clean[len(b_clean) :].strip(" -·/")
+        if trimmed:
+            return f"{b_clean} {trimmed}"
+    return p_clean
+
+
 def _score_match_spec(dev: DiscoveredDevice, spec: DriverMatchSpec) -> int:
     """Return match specificity score (0 = no match, higher = stronger match)."""
     score = 0
-    dev_name = (dev.name or "").strip()
-    dev_name_lower = dev_name.lower()
+    dev_name = (dev.name or "").strip().lower()
     dev_uuids = {u.lower() for u in dev.service_uuids}
     dev_mfgs = set(dev.manufacturer_ids)
 
@@ -537,10 +562,10 @@ def _score_match_spec(dev: DiscoveredDevice, spec: DriverMatchSpec) -> int:
         if sd_hex and any(sd_hex.startswith(p) for p in prefixes):
             score += 100
 
-    if dev_name_lower:
-        if any(dev_name_lower.startswith(p.lower()) for p in spec.name_prefixes):
+    if dev_name:
+        if any(dev_name.startswith(p.lower()) for p in spec.name_prefixes):
             score += 80
-        if any(sub.lower() in dev_name_lower for sub in spec.name_contains):
+        if any(sub.lower() in dev_name for sub in spec.name_contains):
             score += 60
 
     if spec.service_uuids and (dev_uuids & {u.lower() for u in spec.service_uuids}):
@@ -563,75 +588,83 @@ def _matches_catalog_sig(dev: DiscoveredDevice, sig: EcosystemSignature) -> int:
     return _score_match_spec(dev, spec)
 
 
+def _best_driver_match(dev: DiscoveredDevice, driver_registry: DriverRegistry) -> tuple[Any, int]:
+    best_meta = None
+    best_score = 0
+    for meta in driver_registry.list_metadata():
+        score = _score_match_spec(dev, meta.match)
+        if score > best_score:
+            best_score = score
+            best_meta = meta
+    return best_meta, best_score
+
+
+def _best_catalog_match(dev: DiscoveredDevice) -> tuple[EcosystemSignature | None, int]:
+    best_sig: EcosystemSignature | None = None
+    best_score = 0
+    for sig in TOP_BLE_SIGNATURES:
+        score = _matches_catalog_sig(dev, sig)
+        if score > best_score:
+            best_score = score
+            best_sig = sig
+    return best_sig, best_score
+
+
 def fingerprint_device(
     dev: DiscoveredDevice,
     driver_registry: DriverRegistry,
     existing_devices: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Identify a discovered BLE peripheral against loaded drivers and Top-50 catalog.
-
-    ``existing_devices`` maps normalized MAC -> registered device_name.
-    """
+    """Identify a discovered BLE peripheral against loaded drivers and Top-50 catalog."""
     mac_to_name = existing_devices or {}
     used_names = set(mac_to_name.values())
     already_registered = mac_to_name.get(dev.mac.upper())
+    sig_quality = signal_quality(dev.rssi)
 
-    # 1. Check all loaded drivers first (includes custom user YAML profiles and plugins).
-    best_driver_id: str | None = None
-    best_driver_meta = None
-    best_driver_score = 0
-    for meta in driver_registry.list_metadata():
-        score = _score_match_spec(dev, meta.match)
-        if score > best_driver_score:
-            best_driver_score = score
-            best_driver_id = meta.id
-            best_driver_meta = meta
-
-    # 2. Check curated Top-50+ BLE ecosystem catalog.
-    best_sig: EcosystemSignature | None = None
-    best_sig_score = 0
-    for sig in TOP_BLE_SIGNATURES:
-        score = _matches_catalog_sig(dev, sig)
-        if score > best_sig_score:
-            best_sig_score = score
-            best_sig = sig
+    best_driver_meta, best_driver_score = _best_driver_match(dev, driver_registry)
+    best_sig, best_sig_score = _best_catalog_match(dev)
 
     if best_driver_meta is not None and best_driver_score >= best_sig_score:
+        curated_note = (
+            best_sig.note
+            if (best_sig is not None and best_sig.driver_id == best_driver_meta.id and best_sig.note)
+            else ""
+        )
         cmds = ", ".join(best_driver_meta.commands.keys())
         return {
             "brand": best_driver_meta.vendor,
-            "product": best_driver_meta.name,
+            "product": _clean_product_title(best_driver_meta.vendor, best_driver_meta.name),
             "category": best_sig.category if best_sig else "actuator",
             "support": "ready",
-            "suggested_driver": best_driver_id,
+            "signal": sig_quality,
+            "suggested_driver": best_driver_meta.id,
             "suggested_name": already_registered or _slugify(best_driver_meta.id, used_names),
             "already_registered": already_registered,
             "is_background": False,
-            "note": f"Plug and play ({cmds}).",
+            "note": curated_note or f"Ready for instant setup ({cmds}).",
         }
 
     if best_sig is not None:
         loaded_driver = (
             best_sig.driver_id
             if (best_sig.driver_id and driver_registry.has(best_sig.driver_id))
-            else best_driver_id
+            else (best_driver_meta.id if best_driver_meta else None)
         )
         support = "ready" if loaded_driver else best_sig.support
-        is_bg = support == "personal"
         slug_seed = loaded_driver or f"{best_sig.brand}_{best_sig.product}"
         return {
             "brand": best_sig.brand,
-            "product": best_sig.product,
+            "product": _clean_product_title(best_sig.brand, best_sig.product),
             "category": best_sig.category,
             "support": support,
+            "signal": sig_quality,
             "suggested_driver": loaded_driver,
             "suggested_name": already_registered or _slugify(slug_seed, used_names),
             "already_registered": already_registered,
-            "is_background": is_bg,
+            "is_background": support == "personal",
             "note": best_sig.note,
         }
 
-    # 3. Unknown / future BLE device.
     has_identity = bool(dev.name or dev.service_uuids or dev.service_data)
     seed = dev.name or f"ble_{dev.mac[-5:].replace(':', '')}"
     return {
@@ -639,12 +672,13 @@ def fingerprint_device(
         "product": dev.name or "Unidentified BLE Device",
         "category": "unknown",
         "support": "customizable" if has_identity else "unknown",
+        "signal": sig_quality,
         "suggested_driver": None,
         "suggested_name": already_registered or _slugify(seed, used_names),
         "already_registered": already_registered,
         "is_background": not has_identity,
         "note": (
-            "Not in built-in catalog yet. Click Inspect to discover writable GATT characteristics and create a profile."
+            "Unrecognized BLE peripheral. Inspect GATT characteristics in Studio to build a profile."
             if has_identity
             else "Unnamed background BLE advertisement."
         ),

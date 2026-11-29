@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from core.ble_manager import (
     BLEManager,
@@ -30,16 +30,24 @@ class UnknownDeviceError(Exception):
     """Requested device name is not present in devices.yaml."""
 
 
+class DuplicateDeviceError(Exception):
+    """Device name already exists when overwrite is disabled."""
+
+
 class RawWriteRequest(BaseModel):
     """Validated Tier 1 raw GATT write request shared by HTTP, MQTT, and CLI."""
 
     mac: str = Field(..., description="Target BLE MAC address or CoreBluetooth UUID")
     characteristic_uuid: str = Field(..., description="GATT characteristic UUID")
-    payload_hex: str = Field(..., description="Hex bytes to write (for example '570100')")
+    payload_hex: str = Field(
+        ...,
+        max_length=2048,
+        description="Hex bytes to write (for example '570100')",
+    )
     response: bool = Field(default=False, description="Use GATT write-with-response")
     adapter: str | None = Field(default=None, description="Optional BlueZ adapter (for example hci0)")
-    connect_timeout: float | None = Field(default=None, gt=0)
-    retries: int | None = Field(default=None, ge=0)
+    connect_timeout: float | None = Field(default=None, gt=0, le=30.0)
+    retries: int | None = Field(default=None, ge=0, le=5)
 
 
 async def execute_raw_write(ble_manager: BLEManager, req: RawWriteRequest) -> BleExecutionResult:
@@ -60,10 +68,10 @@ class DeviceEntry(BaseModel):
 
     mac: str
     driver: str
-    description: str = ""
+    description: str = Field(default="", max_length=200)
     adapter: str | None = None
-    connect_timeout: float | None = Field(default=None, gt=0)
-    retries: int | None = Field(default=None, ge=0)
+    connect_timeout: float | None = Field(default=None, gt=0, le=30.0)
+    retries: int | None = Field(default=None, ge=0, le=5)
     default_params: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("mac")
@@ -72,8 +80,28 @@ class DeviceEntry(BaseModel):
         return normalize_mac(value)
 
 
+def validate_device_slug(raw_name: str) -> str:
+    clean_name = raw_name.strip().lower()
+    if not _DEVICE_NAME_RE.match(clean_name) or clean_name == "raw":
+        raise ValueError(
+            "Device name must use lowercase letters, numbers, '_' or '-', and cannot be 'raw'."
+        )
+    return clean_name
+
+
 class DevicesConfig(BaseModel):
     devices: dict[str, DeviceEntry] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _normalize_device_keys(self) -> DevicesConfig:
+        normalized: dict[str, DeviceEntry] = {}
+        for raw_key, entry in self.devices.items():
+            clean_key = validate_device_slug(raw_key)
+            if clean_key in normalized:
+                raise ValueError(f"Duplicate device name '{clean_key}' in devices.yaml.")
+            normalized[clean_key] = entry
+        self.devices = normalized
+        return self
 
 
 @dataclass(frozen=True)
@@ -132,14 +160,14 @@ class DeviceRegistry:
             devices_file=devices_file,
         )
 
-    def _persist(self) -> None:
+    def _persist_snapshot(self, snapshot: dict[str, DeviceEntry]) -> None:
         if self._devices_file is None:
             return
         self._devices_file.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "devices": {
-                name: self._devices[name].model_dump(exclude_defaults=True, exclude_none=True)
-                for name in sorted(self._devices.keys())
+                name: snapshot[name].model_dump(exclude_defaults=True, exclude_none=True)
+                for name in sorted(snapshot.keys())
             }
         }
         yaml_text = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
@@ -161,37 +189,57 @@ class DeviceRegistry:
             Path(tmp_name).unlink(missing_ok=True)
             raise
 
-    def save_device(self, name: str, entry: DeviceEntry) -> ResolvedDevice:
-        """Add or update a device in memory and persist atomically to devices.yaml."""
-        clean_name = name.strip().lower()
-        if not _DEVICE_NAME_RE.match(clean_name) or clean_name == "raw":
-            raise ValueError(
-                "Device name must be lowercase letters, numbers, '_' or '-', and cannot be 'raw'."
+    def save_device(
+        self,
+        name: str,
+        entry: DeviceEntry,
+        *,
+        overwrite: bool = True,
+    ) -> ResolvedDevice:
+        """Persist device to devices.yaml first, then swap into memory."""
+        clean_name = validate_device_slug(name)
+        if not overwrite and clean_name in self._devices:
+            raise DuplicateDeviceError(
+                f"A device named '{clean_name}' already exists. Choose another name or edit '{clean_name}'."
             )
         if self._driver_registry is None:
             raise RuntimeError("DeviceRegistry has no DriverRegistry attached.")
         driver = self._driver_registry.get(entry.driver)
-        self._devices[clean_name] = entry
-        self._persist()
+
+        staged = dict(self._devices)
+        staged[clean_name] = entry
+        self._persist_snapshot(staged)
+        self._devices = staged
         return ResolvedDevice(name=clean_name, entry=entry, driver=driver)
 
     def remove_device(self, name: str) -> None:
-        """Remove a device from memory and persist atomically to devices.yaml."""
-        if name not in self._devices:
-            raise UnknownDeviceError(f"Device '{name}' is not registered in devices.yaml.")
-        del self._devices[name]
-        self._persist()
+        """Remove a device on disk first, then swap into memory."""
+        clean_name = name.strip().lower()
+        if clean_name not in self._devices:
+            raise UnknownDeviceError(f"Device '{clean_name}' is not registered in devices.yaml.")
+        staged = dict(self._devices)
+        del staged[clean_name]
+        self._persist_snapshot(staged)
+        self._devices = staged
+
+    def devices_using_driver(self, driver_id: str) -> list[str]:
+        return sorted(name for name, entry in self._devices.items() if entry.driver == driver_id)
 
     def mac_to_name_map(self) -> dict[str, str]:
         return {entry.mac.upper(): name for name, entry in self._devices.items()}
 
     def get(self, name: str) -> ResolvedDevice:
-        entry = self._devices.get(name)
+        clean_name = name.strip().lower()
+        entry = self._devices.get(clean_name)
         if entry is None:
-            raise UnknownDeviceError(f"Device '{name}' is not registered in devices.yaml.")
+            raise UnknownDeviceError(f"Device '{clean_name}' is not registered in devices.yaml.")
         if self._driver_registry is None:
             raise RuntimeError("DeviceRegistry has no DriverRegistry attached.")
-        return ResolvedDevice(name=name, entry=entry, driver=self._driver_registry.get(entry.driver))
+        return ResolvedDevice(
+            name=clean_name,
+            entry=entry,
+            driver=self._driver_registry.get(entry.driver),
+        )
 
     async def trigger(
         self,

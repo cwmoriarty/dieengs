@@ -90,9 +90,10 @@ class YamlDriver(BaseDriver):
 
     tier: Literal["yaml"] = "yaml"
 
-    def __init__(self, profile: YamlDriverProfile) -> None:
+    def __init__(self, profile: YamlDriverProfile, *, custom: bool = False) -> None:
         self.profile = profile
         self.driver_id = profile.id
+        self.custom = custom
 
     def metadata(self) -> DriverMetadata:
         commands_meta: dict[str, CommandDescriptor] = {}
@@ -121,6 +122,7 @@ class YamlDriver(BaseDriver):
             vendor=self.profile.vendor,
             model=self.profile.model,
             description=self.profile.description,
+            custom=self.custom,
             match=self.profile.match,
             commands=commands_meta,
         )
@@ -191,6 +193,11 @@ class DriverRegistry:
 
     def has(self, driver_id: str) -> bool:
         return driver_id in self._drivers
+
+    def unregister(self, driver_id: str) -> None:
+        if driver_id not in self._drivers:
+            raise UnknownDriverError(f"Unknown driver '{driver_id}'.")
+        del self._drivers[driver_id]
 
     def get(self, driver_id: str) -> BaseDriver:
         driver = self._drivers.get(driver_id)
@@ -281,20 +288,24 @@ def load_driver_registry(
     """Load and validate all Tier 2 YAML profiles and Tier 3 Python plugins."""
     registry = DriverRegistry()
 
-    yaml_dirs = [yaml_dir]
-    plugin_dirs = [plugins_dir]
-    if extra_dir is not None:
-        yaml_dirs.append(extra_dir)
-        extra_plugins = extra_dir / "plugins"
-        if extra_plugins.is_dir():
-            plugin_dirs.append(extra_plugins)
-
-    for path in _iter_files(yaml_dirs, {".yaml", ".yml"}):
+    for path in _iter_files([yaml_dir], {".yaml", ".yml"}):
         registry.register(load_yaml_driver(path))
 
-    for path in _iter_files(plugin_dirs, {".py"}, skip_underscore=True):
+    for path in _iter_files([plugins_dir], {".py"}, skip_underscore=True):
         for plugin in load_plugin_file(path):
             registry.register(plugin)
+
+    if extra_dir is not None:
+        for path in _iter_files([extra_dir], {".yaml", ".yml"}):
+            drv = load_yaml_driver(path)
+            drv.custom = True
+            registry.register(drv)
+        extra_plugins = extra_dir / "plugins"
+        if extra_plugins.is_dir():
+            for path in _iter_files([extra_plugins], {".py"}, skip_underscore=True):
+                for plugin in load_plugin_file(path):
+                    plugin.custom = True
+                    registry.register(plugin)
 
     logger.info("Loaded %d BLE drivers", len(registry))
     return registry
@@ -307,6 +318,7 @@ def save_custom_yaml_driver(
     """Serialize, atomically save, and instantiate a user-created Tier 2 YAML driver."""
     custom_dir.mkdir(parents=True, exist_ok=True)
     target_path = custom_dir / f"{profile.id}.yaml"
+    legacy_yml = custom_dir / f"{profile.id}.yml"
     raw_dict = profile.model_dump(exclude_defaults=True, exclude_none=True)
     for cmd_key, cmd_val in list(raw_dict.get("commands", {}).items()):
         if isinstance(cmd_val, dict) and set(cmd_val.keys()) == {"payload_hex"}:
@@ -322,4 +334,19 @@ def save_custom_yaml_driver(
         Path(tmp_name).unlink(missing_ok=True)
         raise
 
-    return load_yaml_driver(target_path), yaml_text
+    legacy_yml.unlink(missing_ok=True)
+    loaded = load_yaml_driver(target_path)
+    loaded.custom = True
+    return loaded, yaml_text
+
+
+def delete_custom_yaml_driver(custom_dir: Path, driver_id: str) -> None:
+    """Remove a user-created YAML driver file from custom_dir."""
+    removed = False
+    for suffix in (".yaml", ".yml"):
+        candidate = custom_dir / f"{driver_id}{suffix}"
+        if candidate.is_file():
+            candidate.unlink()
+            removed = True
+    if not removed:
+        raise UnknownDriverError(f"Custom YAML profile '{driver_id}' not found on disk.")

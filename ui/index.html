@@ -4,48 +4,51 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <title>DieEngs — Bluetooth Bridge</title>
+  <title>DieEngs — Local Bluetooth Bridge</title>
   <style>
     :root {
-      --bg-light: #f5f5f7;
-      --bg-dark: #0f1115;
+      --bg-light: #fafafa;
+      --bg-dark: #131416;
       --surface-light: #ffffff;
-      --surface-dark: #181b22;
-      --surface-subtle-light: #efeff4;
-      --surface-subtle-dark: #222631;
-      --text-light: #1d1d1f;
-      --text-dark: #f5f5f7;
-      --muted-light: #565863;
-      --muted-dark: #a1a6b4;
-      --border-light: #76767a;
-      --border-dark: #6b7080;
-      --hairline-light: #dcdce2;
-      --hairline-dark: #2c313f;
-      --accent-light: #0066cc;
-      --accent-dark: #4da3ff;
+      --surface-dark: #191a1e;
+      --raised-light: #f4f4f5;
+      --raised-dark: #22242a;
+      --text-light: #171717;
+      --text-dark: #ededef;
+      --secondary-light: #525252;
+      --secondary-dark: #a1a3ab;
+      --muted-light: #6b6b70;
+      --muted-dark: #8a8d96;
+      --border-light: #737373;
+      --border-dark: #6e717a;
+      --hairline-light: rgba(23, 23, 23, 0.09);
+      --hairline-dark: rgba(237, 237, 239, 0.09);
+      --accent-light: #0058b8;
+      --accent-dark: #66aeff;
       --accent-ink-light: #ffffff;
-      --accent-ink-dark: #06192d;
-      --ok-light: #137333;
-      --ok-dark: #5bb974;
-      --ok-bg-light: #e6f4ea;
-      --ok-bg-dark: #142e1f;
+      --accent-ink-dark: #071629;
+      --ok-light: #15803d;
+      --ok-dark: #4cc38a;
+      --ok-bg-light: #eaf6ee;
+      --ok-bg-dark: #132a1f;
       --warn-light: #9a5300;
-      --warn-dark: #fbbc04;
-      --warn-bg-light: #fef7e0;
-      --warn-bg-dark: #33270a;
-      --err-light: #c5221f;
-      --err-dark: #f28b82;
-      --err-bg-light: #fce8e6;
-      --err-bg-dark: #381818;
-      --scroll-thumb-light: #6b6b70;
-      --scroll-thumb-dark: #8a8f9e;
-      --scroll-track-light: #ececf1;
-      --scroll-track-dark: #16181f;
+      --warn-dark: #f0b429;
+      --warn-bg-light: #fef6e4;
+      --warn-bg-dark: #2f240c;
+      --err-light: #c81e1e;
+      --err-dark: #f28482;
+      --err-bg-light: #fdecec;
+      --err-bg-dark: #331718;
+      --scroll-thumb-light: #737378;
+      --scroll-thumb-dark: #8a8d96;
+      --scroll-track-light: #efeff1;
+      --scroll-track-dark: #16171b;
 
       --bg: var(--bg-light);
       --surface: var(--surface-light);
-      --surface-subtle: var(--surface-subtle-light);
+      --raised: var(--raised-light);
       --text: var(--text-light);
+      --secondary: var(--secondary-light);
       --muted: var(--muted-light);
       --border: var(--border-light);
       --hairline: var(--hairline-light);
@@ -60,11 +63,20 @@
       --scroll-thumb: var(--scroll-thumb-light);
       --scroll-track: var(--scroll-track-light);
 
-      @media (prefers-color-scheme: dark) {
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+      color-scheme: light dark;
+      accent-color: var(--accent);
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
         --bg: var(--bg-dark);
         --surface: var(--surface-dark);
-        --surface-subtle: var(--surface-subtle-dark);
+        --raised: var(--raised-dark);
         --text: var(--text-dark);
+        --secondary: var(--secondary-dark);
         --muted: var(--muted-dark);
         --border: var(--border-dark);
         --hairline: var(--hairline-dark);
@@ -79,12 +91,15 @@
         --scroll-thumb: var(--scroll-thumb-dark);
         --scroll-track: var(--scroll-track-dark);
       }
+    }
 
-      @supports (color: light-dark(white, black)) {
+    @supports (color: light-dark(white, black)) {
+      :root {
         --bg: light-dark(var(--bg-light), var(--bg-dark));
         --surface: light-dark(var(--surface-light), var(--surface-dark));
-        --surface-subtle: light-dark(var(--surface-subtle-light), var(--surface-subtle-dark));
+        --raised: light-dark(var(--raised-light), var(--raised-dark));
         --text: light-dark(var(--text-light), var(--text-dark));
+        --secondary: light-dark(var(--secondary-light), var(--secondary-dark));
         --muted: light-dark(var(--muted-light), var(--muted-dark));
         --border: light-dark(var(--border-light), var(--border-dark));
         --hairline: light-dark(var(--hairline-light), var(--hairline-dark));
@@ -99,10 +114,6 @@
         --scroll-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
         --scroll-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
       }
-
-      color-scheme: light dark;
-      accent-color: var(--accent);
-      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
     }
 
     @supports not (scrollbar-color: auto) {
@@ -124,12 +135,16 @@
 
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      font-size: 1rem;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", Roboto, sans-serif;
+      font-size: 0.9375rem;
       line-height: 1.5;
       background-color: var(--bg);
       color: var(--text);
       -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
     }
 
     .visually-hidden:where(:not(:focus-within, :active)) {
@@ -145,15 +160,21 @@
     }
 
     :focus-visible {
-      outline: 3px solid var(--accent);
+      outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
 
     .shell {
-      max-width: 68rem;
+      max-width: 72rem;
       margin-inline: auto;
-      padding-inline: 1.25rem;
+      padding-inline: 1.5rem;
       padding-block: 1.5rem 3rem;
+    }
+
+    @media (max-width: 36rem) {
+      .shell {
+        padding-inline: 1rem;
+      }
     }
 
     header.topbar {
@@ -163,39 +184,39 @@
       justify-content: space-between;
       gap: 1rem;
       padding-block-end: 1.25rem;
-      margin-block-end: 1.5rem;
+      margin-block-end: 2rem;
       border-block-end: 1px solid var(--hairline);
     }
 
     .brand-group {
       display: flex;
       align-items: center;
-      gap: 0.875rem;
+      gap: 0.75rem;
     }
 
     .brand-mark {
       display: grid;
       place-items: center;
-      width: 2.75rem;
-      height: 2.75rem;
-      border-radius: 0.875rem;
-      background: var(--accent);
-      color: var(--accent-ink);
+      width: 2.5rem;
+      height: 2.5rem;
+      border-radius: 0.625rem;
+      background-color: var(--raised);
+      border: 1px solid var(--hairline);
+      color: var(--text);
       flex-shrink: 0;
     }
 
     .brand-title h1 {
       margin: 0;
-      font-size: 1.375rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      line-height: 1.2;
+      font-size: 1.125rem;
+      font-weight: 600;
+      line-height: 1.25;
     }
 
     .status-line {
-      margin: 0.2rem 0 0;
-      font-size: 0.875rem;
-      color: var(--muted);
+      margin: 0.25rem 0 0;
+      font-size: 0.8125rem;
+      color: var(--secondary);
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -206,7 +227,7 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 0.625rem;
+      gap: 0.5rem;
     }
 
     button,
@@ -216,7 +237,7 @@
       font: inherit;
       font-size: max(1rem, 1em);
       min-height: 48px;
-      border-radius: 0.75rem;
+      border-radius: 0.625rem;
     }
 
     @media (pointer: coarse) {
@@ -232,27 +253,27 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 0.45rem;
+      gap: 0.5rem;
       padding-inline: 1rem;
       padding-block: 0.5rem;
       border: 1px solid var(--hairline);
       background-color: var(--surface);
       color: var(--text);
-      font-weight: 600;
+      font-weight: 500;
       cursor: pointer;
-      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+      transition: background-color 150ms var(--ease), border-color 150ms var(--ease), transform 120ms var(--ease), opacity 150ms var(--ease);
     }
 
     button:hover:not(:disabled) {
-      background-color: var(--surface-subtle);
+      background-color: var(--raised);
     }
 
     button:active:not(:disabled) {
-      transform: scale(0.99);
+      transform: scale(0.98);
     }
 
     button:disabled {
-      opacity: 0.55;
+      opacity: 0.5;
       cursor: not-allowed;
     }
 
@@ -263,50 +284,99 @@
     }
 
     button.primary:hover:not(:disabled) {
-      filter: brightness(1.06);
+      opacity: 0.92;
       background-color: var(--accent);
     }
 
     button.danger {
       color: var(--err);
-      border-color: var(--hairline);
     }
 
     button.compact {
+      min-height: 36px;
       padding-inline: 0.75rem;
-      font-size: 0.9375rem;
+      padding-block: 0.25rem;
+      border-radius: 0.5rem;
+      font-size: 0.875rem;
     }
 
-    .badge {
+    @media (pointer: coarse) {
+      button.compact {
+        min-height: 44px;
+      }
+    }
+
+    button[hidden] {
+      display: none;
+    }
+
+    .status-dot {
+      width: 0.5rem;
+      height: 0.5rem;
+      border-radius: 999px;
+      background-color: var(--muted);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .status-dot.ok {
+      background-color: var(--ok);
+    }
+
+    .status-dot.warn {
+      background-color: var(--warn);
+    }
+
+    .tag {
       display: inline-flex;
       align-items: center;
-      gap: 0.35rem;
-      padding: 0.2rem 0.6rem;
-      border-radius: 999px;
-      font-size: 0.8125rem;
-      font-weight: 600;
-      background-color: var(--surface-subtle);
-      color: var(--muted);
+      gap: 0.375rem;
+      padding: 0.125rem 0.5rem;
+      border-radius: 0.375rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      background-color: var(--raised);
+      color: var(--secondary);
+      white-space: nowrap;
     }
 
-    .badge.ready {
+    .tag.ready {
       background-color: var(--ok-bg);
       color: var(--ok);
     }
 
-    .badge.warn {
+    .tag.warn {
       background-color: var(--warn-bg);
       color: var(--warn);
     }
 
-    .badge.err {
-      background-color: var(--err-bg);
-      color: var(--err);
+    /* Signature 4-bar RF signal meter */
+    .sig-meter {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 12px;
+      vertical-align: middle;
     }
 
+    .sig-meter span {
+      width: 3px;
+      border-radius: 1px;
+      background-color: var(--hairline);
+    }
+
+    .sig-meter span:nth-child(1) { height: 4px; }
+    .sig-meter span:nth-child(2) { height: 7px; }
+    .sig-meter span:nth-child(3) { height: 10px; }
+    .sig-meter span:nth-child(4) { height: 12px; }
+
+    .sig-meter.strong span { background-color: var(--ok); }
+    .sig-meter.fair span:nth-child(-n+3) { background-color: var(--secondary); }
+    .sig-meter.weak span:nth-child(-n+2) { background-color: var(--warn); }
+
     .feedback-banner {
-      padding: 0.875rem 1.125rem;
-      border-radius: 0.875rem;
+      padding: 0.75rem 1rem;
+      border-radius: 0.625rem;
       margin-block-end: 1.5rem;
       background-color: var(--surface);
       border: 1px solid var(--hairline);
@@ -317,13 +387,15 @@
       gap: 0.75rem;
     }
 
-    .feedback-banner[hidden] {
+    .feedback-banner[hidden],
+    .dialog-alert[hidden] {
       display: none;
     }
 
-    .feedback-banner.is-error {
+    .feedback-banner.is-error,
+    .dialog-alert {
       background-color: var(--err-bg);
-      border-color: var(--err);
+      border: 1px solid var(--err);
       color: var(--err);
     }
 
@@ -333,8 +405,15 @@
       color: var(--ok);
     }
 
+    .dialog-alert {
+      padding: 0.75rem 1rem;
+      border-radius: 0.625rem;
+      margin-block-top: 0.75rem;
+      font-size: 0.875rem;
+    }
+
     section.panel {
-      margin-block-end: 2.25rem;
+      margin-block-end: 2.5rem;
     }
 
     .section-head {
@@ -348,15 +427,15 @@
 
     .section-head h2 {
       margin: 0;
-      font-size: 1.25rem;
-      font-weight: 700;
-      letter-spacing: -0.015em;
+      font-size: 1.125rem;
+      font-weight: 600;
     }
 
     .section-sub {
-      margin: 0;
-      font-size: 0.9375rem;
-      color: var(--muted);
+      margin: 0.25rem 0 0;
+      font-size: 0.875rem;
+      color: var(--secondary);
+      max-width: 44rem;
     }
 
     .card-grid {
@@ -364,19 +443,25 @@
       padding: 0;
       margin: 0;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 20.5rem), 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
       gap: 1rem;
     }
 
     .card {
       background-color: var(--surface);
       border: 1px solid var(--hairline);
-      border-radius: 1.125rem;
+      border-radius: 1rem;
       padding: 1.25rem;
       display: flex;
       flex-direction: column;
       gap: 1rem;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      .card {
+        box-shadow: none;
+      }
     }
 
     .card-top {
@@ -388,27 +473,34 @@
 
     .card-top h3 {
       margin: 0;
-      font-size: 1.0625rem;
-      font-weight: 650;
+      font-size: 1rem;
+      font-weight: 600;
       word-break: break-word;
     }
 
     .meta-row {
       margin: 0.25rem 0 0;
-      font-size: 0.875rem;
+      font-size: 0.8125rem;
       color: var(--muted);
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 0.45rem;
+      gap: 0.5rem;
     }
 
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.85em;
-      background-color: var(--surface-subtle);
-      padding: 0.12rem 0.4rem;
-      border-radius: 0.375rem;
+      font-size: 0.8125rem;
+      background-color: var(--raised);
+      color: var(--secondary);
+      padding: 0.125rem 0.375rem;
+      border-radius: 0.25rem;
+    }
+
+    .cmd-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
     }
 
     .cmd-buttons {
@@ -421,6 +513,21 @@
       flex: 1 1 auto;
     }
 
+    .card-live-note {
+      margin: 0;
+      font-size: 0.8125rem;
+      color: var(--ok);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .card-live-note.is-err {
+      color: var(--err);
+    }
+
+    .card-live-note[hidden] {
+      display: none;
+    }
+
     .param-form {
       display: flex;
       flex-direction: column;
@@ -429,10 +536,16 @@
       border-block-start: 1px solid var(--hairline);
     }
 
+    .param-form label {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--secondary);
+    }
+
     .param-inline {
       display: flex;
       align-items: center;
-      gap: 0.625rem;
+      gap: 0.5rem;
     }
 
     .param-inline input[type="range"] {
@@ -440,11 +553,18 @@
       min-height: 48px;
     }
 
+    .param-inline output {
+      min-width: 2.5rem;
+      text-align: end;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+
     .param-inline input[type="color"] {
       width: 3.5rem;
       padding: 0.25rem;
       border: 1px solid var(--border);
-      background: var(--surface);
+      background-color: var(--surface);
       cursor: pointer;
     }
 
@@ -459,18 +579,27 @@
       gap: 0.5rem;
     }
 
+    .footer-btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.375rem;
+    }
+
     .empty-box {
       background-color: var(--surface);
-      border: 1px dashed var(--border);
-      border-radius: 1.125rem;
+      border: 1px solid var(--hairline);
+      border-radius: 1rem;
       padding: 2rem 1.5rem;
-      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1rem;
     }
 
     .empty-box p {
-      margin: 0 auto 1rem;
-      max-width: 34rem;
-      color: var(--muted);
+      margin: 0;
+      max-width: 36rem;
+      color: var(--secondary);
     }
 
     search.filter-bar {
@@ -479,14 +608,10 @@
     }
 
     .filter-form {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
-      gap: 0.75rem;
+      max-width: 24rem;
     }
 
     .filter-form .field {
-      flex: 1 1 16rem;
       margin-block-end: 0;
     }
 
@@ -494,59 +619,63 @@
       margin-block-start: 1.25rem;
       background-color: var(--surface);
       border: 1px solid var(--hairline);
-      border-radius: 1rem;
-      padding: 0.75rem 1rem;
+      border-radius: 0.75rem;
+      padding: 0.5rem 1rem;
     }
 
     details.bg-disclosure summary {
       cursor: pointer;
-      font-weight: 600;
-      color: var(--muted);
+      font-weight: 500;
+      font-size: 0.875rem;
+      color: var(--secondary);
       padding-block: 0.5rem;
     }
 
     details.bg-disclosure[open] summary {
-      margin-block-end: 0.875rem;
+      margin-block-end: 0.75rem;
       color: var(--text);
     }
 
-    /* Forms & deferred validation */
+    /* Forms and deferred validation */
     .field {
       display: flex;
       flex-direction: column;
       align-items: stretch;
-      margin-block-end: 1.25rem;
+      margin-block-end: 1rem;
     }
 
-    .field label {
-      font-weight: 600;
-      margin-block-end: 0.2rem;
+    .field label,
+    .group-label {
+      font-weight: 500;
+      font-size: 0.875rem;
+      margin-block-end: 0.25rem;
     }
 
     .checkbox-row {
       display: flex;
       align-items: center;
       gap: 0.625rem;
-      margin-block-end: 1rem;
+      margin-block-end: 0.75rem;
     }
 
     .checkbox-row input[type="checkbox"] {
-      width: 1.35rem;
-      height: 1.35rem;
-      min-height: 1.35rem;
+      width: 1.25rem;
+      height: 1.25rem;
+      min-height: 1.25rem;
       margin: 0;
     }
 
     .checkbox-row label {
-      padding-block: 0.6rem;
+      padding-block: 0.5rem;
       cursor: pointer;
+      font-size: 0.875rem;
     }
 
     .hint {
       display: block;
-      font-size: 0.85rem;
+      font-size: 0.8125rem;
       color: var(--muted);
-      margin-block-end: 0.35rem;
+      margin-block-end: 0.375rem;
     }
 
     input[type="text"],
@@ -556,7 +685,7 @@
     select,
     textarea {
       width: 100%;
-      padding: 0.7rem 0.85rem;
+      padding: 0.625rem 0.75rem;
       border: 1px solid var(--border);
       background-color: var(--surface);
       color: var(--text);
@@ -564,10 +693,11 @@
 
     .error-msg {
       display: none;
+      align-items: center;
+      gap: 0.375rem;
       color: var(--err);
-      font-size: 0.875rem;
-      font-weight: 500;
-      margin-block-start: 0.35rem;
+      font-size: 0.8125rem;
+      margin-block-start: 0.375rem;
     }
 
     :is(:user-invalid, .user-invalid-fallback) {
@@ -575,30 +705,28 @@
       background-color: var(--err-bg);
     }
 
-    :is(:user-invalid, .user-invalid-fallback) + .error-msg {
-      display: block;
-    }
-
-    input:user-valid:not([type="search"]):not([type="range"]):not([type="color"]) {
-      border-color: var(--ok);
+    :is(:user-invalid, .user-invalid-fallback) + .error-msg,
+    .field:has(:is(:user-invalid, .user-invalid-fallback)) > .error-msg {
+      display: flex;
     }
 
     fieldset {
       border: 1px solid var(--hairline);
-      border-radius: 0.875rem;
+      border-radius: 0.75rem;
       padding: 1rem;
-      margin: 0 0 1.25rem;
+      margin: 0 0 1rem;
     }
 
     legend {
-      font-weight: 700;
-      padding-inline: 0.4rem;
+      font-weight: 600;
+      font-size: 0.875rem;
+      padding-inline: 0.375rem;
     }
 
     /* Native Modal Dialogs */
     dialog:modal {
       overscroll-behavior: contain;
-      max-width: min(40rem, calc(100vw - 2rem));
+      max-width: min(38rem, calc(100vw - 2rem));
       width: 100%;
       max-height: calc(100dvh - 2rem);
       border: 1px solid var(--hairline);
@@ -606,18 +734,17 @@
       padding: 1.5rem;
       background-color: var(--surface);
       color: var(--text);
-      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.24);
     }
 
     dialog#studio-dialog:modal {
-      max-width: min(48rem, calc(100vw - 2rem));
+      max-width: min(46rem, calc(100vw - 2rem));
     }
 
     dialog::backdrop {
       overflow: hidden;
       overscroll-behavior: contain;
-      background-color: rgba(0, 0, 0, 0.5);
-      backdrop-filter: blur(3px);
+      background-color: rgba(0, 0, 0, 0.48);
     }
 
     .dialog-head {
@@ -625,20 +752,21 @@
       align-items: flex-start;
       justify-content: space-between;
       gap: 1rem;
-      margin-block-end: 1rem;
+      margin-block-end: 0.75rem;
     }
 
     .dialog-head h1 {
       margin: 0;
-      font-size: 1.3rem;
-      line-height: 1.25;
+      font-size: 1.125rem;
+      font-weight: 600;
+      line-height: 1.3;
     }
 
     .dialog-actions {
       display: flex;
       flex-wrap: wrap;
       justify-content: flex-end;
-      gap: 0.625rem;
+      gap: 0.5rem;
       margin-block-start: 1.25rem;
     }
 
@@ -649,6 +777,15 @@
       display: flex;
       flex-wrap: wrap;
       gap: 0.5rem;
+    }
+
+    .cmd-headers {
+      display: grid;
+      grid-template-columns: 1fr 1.2fr auto;
+      gap: 0.5rem;
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-block-end: 0.25rem;
     }
 
     .cmd-list {
@@ -668,13 +805,16 @@
     }
 
     @media (max-width: 36rem) {
+      .cmd-headers {
+        display: none;
+      }
       .cmd-row {
         grid-template-columns: 1fr;
       }
     }
 
     figure.snippet {
-      margin: 0 0 1.25rem;
+      margin: 0 0 1rem;
     }
 
     figure.snippet figcaption {
@@ -682,15 +822,16 @@
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem;
-      font-weight: 600;
-      margin-block-end: 0.4rem;
+      font-size: 0.875rem;
+      font-weight: 500;
+      margin-block-end: 0.375rem;
     }
 
     figure.snippet pre {
       margin: 0;
-      padding: 0.875rem 1rem;
-      border-radius: 0.75rem;
-      background-color: var(--surface-subtle);
+      padding: 0.75rem 1rem;
+      border-radius: 0.625rem;
+      background-color: var(--raised);
       border: 1px solid var(--hairline);
       overflow-x: auto;
     }
@@ -698,24 +839,46 @@
     figure.snippet pre code {
       background: transparent;
       padding: 0;
-      font-size: 0.85rem;
+      color: var(--text);
     }
 
     .input-with-toggle {
       display: flex;
+      flex-wrap: wrap;
       gap: 0.5rem;
       align-items: stretch;
     }
 
     .input-with-toggle input {
-      flex: 1;
+      flex: 1 1 12rem;
+      min-width: 0;
+    }
+
+    .custom-drv-list {
+      list-style: none;
+      padding: 0;
+      margin: 0.5rem 0 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .custom-drv-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.5rem 0.75rem;
+      border-radius: 0.5rem;
+      background-color: var(--raised);
+      font-size: 0.8125rem;
     }
 
     footer.foot {
       margin-block-start: 3rem;
-      padding-block-start: 1.25rem;
+      padding-block-start: 1rem;
       border-block-start: 1px solid var(--hairline);
-      font-size: 0.875rem;
+      font-size: 0.8125rem;
       color: var(--muted);
       display: flex;
       flex-wrap: wrap;
@@ -729,31 +892,34 @@
     <header class="topbar">
       <div class="brand-group">
         <div class="brand-mark" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"></polyline>
           </svg>
         </div>
         <div class="brand-title">
           <h1>DieEngs</h1>
-          <p class="status-line" id="bridge-status">Checking Bluetooth adapter…</p>
+          <p class="status-line" id="bridge-status">Checking Bluetooth adapter</p>
         </div>
       </div>
 
       <div class="header-actions">
-        <button type="button" id="btn-open-auth" class="compact">API Key</button>
-        <button type="button" id="btn-open-studio">Custom Device</button>
-        <button type="button" id="btn-scan" class="primary">Scan Nearby</button>
+        <button type="button" id="btn-open-auth" class="compact" hidden>API key</button>
+        <button type="button" id="btn-open-studio">Custom device</button>
+        <button type="button" id="btn-scan" class="primary">Scan nearby</button>
       </div>
     </header>
 
     <main id="main-content">
-      <div id="feedback-banner" class="feedback-banner" role="status" aria-live="polite" hidden></div>
+      <div id="feedback-banner" class="feedback-banner" role="status" aria-live="polite" hidden>
+        <span id="feedback-text"></span>
+        <button type="button" class="compact" id="btn-dismiss-banner">Dismiss</button>
+      </div>
 
       <section class="panel" aria-labelledby="my-devices-heading">
         <div class="section-head">
           <div>
-            <h2 id="my-devices-heading">My Devices</h2>
-            <p class="section-sub">Tap any command to run it through the serialized Bluetooth queue, or copy its Apple Shortcuts link.</p>
+            <h2 id="my-devices-heading">My devices</h2>
+            <p class="section-sub">Control saved switches, shades, desks, and lights directly or open Shortcuts and API for phone and automation links.</p>
           </div>
         </div>
         <div id="devices-container"></div>
@@ -762,8 +928,8 @@
       <section class="panel" aria-labelledby="nearby-heading">
         <div class="section-head">
           <div>
-            <h2 id="nearby-heading">Nearby Bluetooth Devices</h2>
-            <p class="section-sub" id="scan-summary">Click Scan Nearby to auto-detect SwitchBot, SOMA, shades, desks, LED strips, and custom GATT hardware.</p>
+            <h2 id="nearby-heading">Nearby Bluetooth devices</h2>
+            <p class="section-sub" id="scan-summary">Scan nearby to detect SwitchBot, SOMA, AM43 shades, standing desks, LED controllers, and custom GATT peripherals.</p>
           </div>
         </div>
 
@@ -791,23 +957,37 @@
     </main>
 
     <footer class="foot">
-      <span>DieEngs Local Bluetooth Bridge — zero cloud accounts required.</span>
-      <span id="footer-counts"></span>
+      <span>DieEngs local Bluetooth bridge</span>
+      <span id="footer-counts" class="tabular"></span>
     </footer>
   </div>
 
-  <!-- 1. One-Tap Plug & Play Setup Dialog -->
+  <!-- 1. One-Tap Setup / Edit Device Dialog -->
   <dialog id="setup-dialog" closedby="any" aria-labelledby="setup-dialog-title">
     <div class="dialog-head">
-      <h1 id="setup-dialog-title">Set Up Device</h1>
+      <h1 id="setup-dialog-title">Set up device</h1>
       <button type="button" class="compact" data-close-dialog="setup-dialog" aria-label="Close setup dialog">Close</button>
     </div>
     <p class="section-sub" id="setup-detected-summary"></p>
 
     <form id="setup-form" action="/devices" method="POST" aria-labelledby="setup-dialog-title" style="margin-block-start: 1rem;">
       <div class="field">
-        <label for="setup-name">Device Name (used in URLs and MQTT) *</label>
-        <span id="setup-name-hint" class="hint">Lowercase letters, numbers, underscores, or hyphens (for example coffee_maker).</span>
+        <label for="setup-desc">Room or label</label>
+        <span id="setup-desc-hint" class="hint">Shown on the card title, such as Hallway intercom or Left bedroom shade</span>
+        <input
+          type="text"
+          id="setup-desc"
+          name="description"
+          maxlength="120"
+          enterkeyhint="next"
+          aria-describedby="setup-desc-hint"
+          autofocus
+        >
+      </div>
+
+      <div class="field">
+        <label for="setup-name">API and MQTT slug <span aria-hidden="true">*</span></label>
+        <span id="setup-name-hint" class="hint">Lowercase letters, numbers, underscores, or hyphens (for example front_door_buzzer)</span>
         <input
           type="text"
           id="setup-name"
@@ -820,27 +1000,28 @@
           enterkeyhint="next"
           aria-describedby="setup-name-hint"
           data-error="setup-name-error"
-          autofocus
         >
         <div id="setup-name-error" class="error-msg">
-          <span role="img" aria-label="Error">!</span> Enter a lowercase name starting with a letter or number (for example front_door_buzzer).
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>Enter a lowercase slug starting with a letter or number, such as front_door_buzzer.</span>
         </div>
       </div>
 
       <div class="field">
-        <label for="setup-driver">Driver Profile *</label>
-        <span id="setup-driver-hint" class="hint">Matched automatically from Bluetooth advertisement fingerprint.</span>
+        <label for="setup-driver">Driver profile <span aria-hidden="true">*</span></label>
+        <span id="setup-driver-hint" class="hint">Matched from Bluetooth advertisement</span>
         <select id="setup-driver" name="driver" required aria-describedby="setup-driver-hint"></select>
       </div>
 
       <div class="field">
-        <label for="setup-mac">Bluetooth Address *</label>
-        <span id="setup-mac-hint" class="hint">MAC address (AA:BB:CC:DD:EE:FF) or CoreBluetooth UUID.</span>
+        <label for="setup-mac">Bluetooth address <span aria-hidden="true">*</span></label>
+        <span id="setup-mac-hint" class="hint">6-byte MAC address (AA:BB:CC:DD:EE:FF) or 36-char UUID</span>
         <input
           type="text"
           id="setup-mac"
           name="mac"
           required
+          pattern="([0-9A-Fa-f]{2}([:\-][0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
@@ -848,74 +1029,68 @@
           data-error="setup-mac-error"
         >
         <div id="setup-mac-error" class="error-msg">
-          <span role="img" aria-label="Error">!</span> Enter a valid Bluetooth MAC address or UUID.
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>Enter a MAC address like AA:BB:CC:DD:EE:FF or a 36-character UUID.</span>
         </div>
       </div>
 
-      <div class="field">
-        <label for="setup-desc">Label / Room Note (optional)</label>
-        <input
-          type="text"
-          id="setup-desc"
-          name="description"
-          maxlength="120"
-          enterkeyhint="done"
-        >
-      </div>
+      <div id="setup-dialog-alert" class="dialog-alert" role="alert" hidden></div>
 
       <div class="dialog-actions">
+        <button type="button" id="btn-setup-test">Test device</button>
         <button type="button" data-close-dialog="setup-dialog">Cancel</button>
-        <button type="submit" class="primary" id="setup-submit-btn">Save Device</button>
+        <button type="submit" class="primary" id="setup-submit-btn">Save device</button>
       </div>
     </form>
   </dialog>
 
-  <!-- 2. Custom Device Studio Dialog (for arbitrary or future BLE hardware) -->
+  <!-- 2. Custom Device Studio Dialog -->
   <dialog id="studio-dialog" closedby="any" aria-labelledby="studio-dialog-title">
     <div class="dialog-head">
-      <h1 id="studio-dialog-title">Custom Device Studio</h1>
+      <h1 id="studio-dialog-title">Custom device studio</h1>
       <button type="button" class="compact" data-close-dialog="studio-dialog" aria-label="Close studio dialog">Close</button>
     </div>
-    <p class="section-sub">Inspect any Bluetooth LE peripheral, test raw hex payloads live, and save a reusable YAML profile without restarting the server.</p>
+    <p class="section-sub">Inspect writable GATT characteristics, test hex payloads on live hardware, and save a YAML profile without restarting the server.</p>
 
     <form id="studio-form" action="/drivers/yaml" method="POST" aria-labelledby="studio-dialog-title" style="margin-block-start: 1rem;">
       <fieldset>
-        <legend>1. Connect and Inspect GATT Services</legend>
-        <div class="field">
-          <label for="studio-mac">Target Bluetooth MAC Address *</label>
-          <span id="studio-mac-hint" class="hint">Format: AA:BB:CC:DD:EE:FF. Click Inspect to list writable GATT characteristics.</span>
+        <legend>1. Optional live hardware inspection</legend>
+        <div class="field" style="margin-block-end: 0.5rem;">
+          <label for="studio-mac">Bluetooth address</label>
+          <span id="studio-mac-hint" class="hint">Format: AA:BB:CC:DD:EE:FF — enter to inspect GATT services, test writes, or save the device immediately</span>
           <div class="input-with-toggle">
             <input
               type="text"
               id="studio-mac"
               name="mac"
-              required
+              pattern="([0-9A-Fa-f]{2}([:\-][0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
               autocorrect="off"
               autocapitalize="none"
               spellcheck="false"
               aria-describedby="studio-mac-hint"
               data-error="studio-mac-error"
-              autofocus
             >
             <button type="button" id="btn-inspect-gatt">Inspect GATT</button>
           </div>
           <div id="studio-mac-error" class="error-msg">
-            <span role="img" aria-label="Error">!</span> Enter the device Bluetooth MAC address first.
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <span>Enter a valid MAC address like AA:BB:CC:DD:EE:FF.</span>
           </div>
         </div>
         <div id="gatt-results" role="status" aria-live="polite"></div>
       </fieldset>
 
       <fieldset>
-        <legend>2. Characteristic and Live Payload Test</legend>
+        <legend>2. Characteristic and payload test</legend>
         <div class="field">
-          <label for="studio-char-uuid">Writable Characteristic UUID *</label>
-          <span id="studio-uuid-hint" class="hint">4-hex short UUID (for example fff3) or full 128-bit UUID.</span>
+          <label for="studio-char-uuid">Writable characteristic UUID <span aria-hidden="true">*</span></label>
+          <span id="studio-uuid-hint" class="hint">4-character short UUID (such as fff3) or 128-bit UUID</span>
           <input
             type="text"
             id="studio-char-uuid"
             name="characteristic_uuid"
             required
+            pattern="([0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
             autocorrect="off"
             autocapitalize="none"
             spellcheck="false"
@@ -923,18 +1098,19 @@
             data-error="studio-uuid-error"
           >
           <div id="studio-uuid-error" class="error-msg">
-            <span role="img" aria-label="Error">!</span> Enter a 4-char, 8-char, or 128-bit GATT characteristic UUID.
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <span>Enter a 4-character, 8-character, or full 128-bit GATT UUID.</span>
           </div>
         </div>
 
         <div class="checkbox-row">
           <input type="checkbox" id="studio-response" name="response">
-          <label for="studio-response">Use GATT Write-With-Response (ATT 0x12)</label>
+          <label for="studio-response">Use GATT write-with-response (ATT 0x12)</label>
         </div>
 
         <div class="field" style="margin-block-end: 0;">
-          <label for="studio-test-hex">Test Hex Bytes on Hardware</label>
-          <span id="studio-test-hint" class="hint">Even-length hex bytes (for example 570100 or aa0101). Click Send Test Write to verify the device reacts.</span>
+          <label for="studio-test-hex">Test hex bytes on hardware</label>
+          <span id="studio-test-hint" class="hint">Even-length hex bytes (for example 570100 or aa:01:01)</span>
           <div class="input-with-toggle">
             <input
               type="text"
@@ -945,18 +1121,18 @@
               spellcheck="false"
               aria-describedby="studio-test-hint"
             >
-            <button type="button" id="btn-test-raw">Send Test Write</button>
-            <button type="button" id="btn-add-tested-cmd">Add to Commands</button>
+            <button type="button" id="btn-test-raw">Send test write</button>
+            <button type="button" id="btn-add-tested-cmd">Use in commands</button>
           </div>
         </div>
-        <p id="studio-test-status" class="meta-row" role="status" aria-live="polite"></p>
+        <p id="studio-test-status" class="meta-row tabular" role="status" aria-live="polite"></p>
       </fieldset>
 
       <fieldset>
-        <legend>3. Save Reusable Driver and Device</legend>
+        <legend>3. Profile details and commands</legend>
         <div class="field">
-          <label for="studio-driver-id">Profile ID *</label>
-          <span id="studio-id-hint" class="hint">Lowercase letters, numbers, underscores, or hyphens (for example bedroom_fan_ble).</span>
+          <label for="studio-driver-id">Profile ID <span aria-hidden="true">*</span></label>
+          <span id="studio-id-hint" class="hint">Lowercase letters, numbers, underscores, or hyphens (for example bedroom_fan_ble)</span>
           <input
             type="text"
             id="studio-driver-id"
@@ -970,21 +1146,23 @@
             data-error="studio-id-error"
           >
           <div id="studio-id-error" class="error-msg">
-            <span role="img" aria-label="Error">!</span> Enter a lowercase profile ID such as my_ble_relay.
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <span>Enter a lowercase profile ID such as my_ble_relay.</span>
           </div>
         </div>
 
         <div class="field">
-          <label for="studio-driver-name">Display Name *</label>
+          <label for="studio-driver-name">Display name <span aria-hidden="true">*</span></label>
           <input type="text" id="studio-driver-name" name="driver_name" required maxlength="80" data-error="studio-dname-error">
           <div id="studio-dname-error" class="error-msg">
-            <span role="img" aria-label="Error">!</span> Enter a readable display name for this hardware profile.
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <span>Enter a display name for this hardware profile.</span>
           </div>
         </div>
 
         <div class="field">
-          <label for="studio-match-prefix">Auto-Match Advertised Name Prefix (optional)</label>
-          <span id="studio-match-hint" class="hint">Future scans matching this BLE name prefix will recognize this model automatically.</span>
+          <label for="studio-match-prefix">Auto-match advertised name prefix (optional)</label>
+          <span id="studio-match-hint" class="hint">Future scans starting with this prefix will match this profile automatically</span>
           <input
             type="text"
             id="studio-match-prefix"
@@ -996,29 +1174,48 @@
           >
         </div>
 
-        <div class="field" style="margin-block-end: 0.5rem;">
-          <label>Named Commands *</label>
-          <span class="hint">Define at least one command name (such as press, on, off) and its even-length hex payload.</span>
-          <ul id="studio-cmd-list" class="cmd-list"></ul>
+        <div class="field" style="margin-block-end: 0.75rem;">
+          <span class="group-label" id="studio-cmds-label">Named commands <span aria-hidden="true">*</span></span>
+          <span class="hint">Enter command names (such as press, on, off) and even-length hex bytes</span>
+          <div class="cmd-headers" aria-hidden="true">
+            <span>Command name</span>
+            <span>Hex payload</span>
+            <span></span>
+          </div>
+          <ul id="studio-cmd-list" class="cmd-list" aria-labelledby="studio-cmds-label"></ul>
           <div>
-            <button type="button" id="btn-add-cmd-row" class="compact">+ Add Command Row</button>
+            <button type="button" id="btn-add-cmd-row" class="compact">Add command row</button>
           </div>
         </div>
+
+        <div class="checkbox-row" style="margin-block-end: 0;">
+          <input type="checkbox" id="studio-also-save-device" name="also_save_device" checked>
+          <label for="studio-also-save-device">Also add this Bluetooth address to My devices</label>
+        </div>
       </fieldset>
+
+      <div id="studio-custom-profiles-wrap" hidden>
+        <fieldset>
+          <legend>Saved custom profiles</legend>
+          <ul id="studio-custom-profiles-list" class="custom-drv-list"></ul>
+        </fieldset>
+      </div>
 
       <div id="studio-yaml-preview-wrap" hidden>
         <figure class="snippet">
           <figcaption id="studio-yaml-caption">
-            <span>Saved YAML Profile (ready for community PR)</span>
+            <span>Saved YAML profile</span>
             <button type="button" class="compact" id="btn-copy-yaml">Copy YAML</button>
           </figcaption>
           <pre role="region" aria-labelledby="studio-yaml-caption" tabindex="0"><code id="studio-yaml-code"></code></pre>
         </figure>
       </div>
 
+      <div id="studio-dialog-alert" class="dialog-alert" role="alert" hidden></div>
+
       <div class="dialog-actions">
         <button type="button" data-close-dialog="studio-dialog">Close</button>
-        <button type="submit" class="primary" id="studio-submit-btn">Save Profile &amp; Add Device</button>
+        <button type="submit" class="primary" id="studio-submit-btn">Save profile</button>
       </div>
     </form>
   </dialog>
@@ -1026,11 +1223,19 @@
   <!-- 3. Apple Shortcuts / HTTP / MQTT Integration Dialog -->
   <dialog id="integrate-dialog" closedby="any" aria-labelledby="integrate-dialog-title">
     <div class="dialog-head">
-      <h1 id="integrate-dialog-title">Shortcuts &amp; API</h1>
+      <h1 id="integrate-dialog-title">Shortcuts and API</h1>
       <button type="button" class="compact" data-close-dialog="integrate-dialog" aria-label="Close integration dialog">Close</button>
     </div>
     <p class="section-sub" id="integrate-subtitle"></p>
-    <div id="integrate-snippets" style="margin-block-start: 1rem;"></div>
+
+    <div class="field" style="margin-block-start: 1rem;">
+      <label for="integrate-cmd-select">Command to generate</label>
+      <select id="integrate-cmd-select" name="integrate_cmd"></select>
+    </div>
+
+    <p id="integrate-localhost-note" class="hint" hidden>Note: you opened this page on localhost. Replace localhost with this server's LAN IP address when pasting into an iPhone or Apple Watch Shortcut.</p>
+
+    <div id="integrate-snippets" style="margin-block-start: 0.75rem;"></div>
     <div class="dialog-actions">
       <button type="button" class="primary" data-close-dialog="integrate-dialog">Done</button>
     </div>
@@ -1039,15 +1244,15 @@
   <!-- 4. API Key Authentication Dialog -->
   <dialog id="auth-dialog" closedby="any" aria-labelledby="auth-dialog-title">
     <div class="dialog-head">
-      <h1 id="auth-dialog-title">Unlock Bridge API</h1>
+      <h1 id="auth-dialog-title">API key authentication</h1>
       <button type="button" class="compact" data-close-dialog="auth-dialog" aria-label="Close authentication dialog">Close</button>
     </div>
-    <p class="section-sub">Enter the <code>DIEENGS_API_KEY</code> configured for this server. It stays in this browser tab session only.</p>
+    <p class="section-sub">Enter the <code>DIEENGS_API_KEY</code> configured on this server. It stays in this browser tab session only.</p>
 
-    <form id="auth-form" action="/health" method="POST" aria-labelledby="auth-dialog-title" style="margin-block-start: 1rem;">
+    <form id="auth-form" action="/drivers" method="POST" aria-labelledby="auth-dialog-title" style="margin-block-start: 1rem;">
       <div class="field">
-        <label for="auth-token-input">Bearer API Key *</label>
-        <span id="auth-token-hint" class="hint">Paste the token from dieengs.env or docker-compose.yml.</span>
+        <label for="auth-token-input">Bearer API key <span aria-hidden="true">*</span></label>
+        <span id="auth-token-hint" class="hint">Configured in dieengs.env or docker-compose.yml</span>
         <div class="input-with-toggle">
           <input
             type="password"
@@ -1065,14 +1270,17 @@
           <button type="button" id="btn-toggle-token" aria-pressed="false" aria-describedby="toggle-token-warn">Show</button>
         </div>
         <div id="auth-token-error" class="error-msg">
-          <span role="img" aria-label="Error">!</span> Enter your server API key to continue.
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>Enter your server API key to continue.</span>
         </div>
         <span id="toggle-token-warn" class="visually-hidden">Warning: displays your API key in plain text on screen.</span>
       </div>
 
+      <div id="auth-dialog-alert" class="dialog-alert" role="alert" hidden></div>
+
       <div class="dialog-actions">
-        <button type="button" id="btn-clear-token">Clear Saved Key</button>
-        <button type="submit" class="primary">Unlock</button>
+        <button type="button" id="btn-clear-token">Sign out</button>
+        <button type="submit" class="primary" id="auth-submit-btn">Authenticate</button>
       </div>
     </form>
   </dialog>
@@ -1080,14 +1288,14 @@
   <!-- 5. Confirm Device Removal Dialog -->
   <dialog id="remove-dialog" closedby="any" aria-labelledby="remove-dialog-title">
     <div class="dialog-head">
-      <h1 id="remove-dialog-title">Remove Device?</h1>
+      <h1 id="remove-dialog-title">Remove device?</h1>
       <button type="button" class="compact" data-close-dialog="remove-dialog" aria-label="Close confirmation dialog">Close</button>
     </div>
     <p id="remove-dialog-desc" class="section-sub"></p>
     <form method="dialog" id="remove-form" aria-labelledby="remove-dialog-title">
       <div class="dialog-actions">
         <button type="submit" value="cancel" autofocus>Cancel</button>
-        <button type="submit" value="delete" class="danger">Remove Device</button>
+        <button type="submit" value="delete" class="danger">Remove device</button>
       </div>
     </form>
   </dialog>
@@ -1105,6 +1313,15 @@
         scannedDevices: [],
         filterQuery: "",
         pendingRemoveName: "",
+        setupEditMode: false,
+        integrateContext: null,
+      };
+
+      const openModal = (dialogOrId) => {
+        const dlg = typeof dialogOrId === "string" ? document.getElementById(dialogOrId) : dialogOrId;
+        if (dlg && !dlg.open) {
+          dlg.showModal();
+        }
       };
 
       // --- Light-dismiss fallback for browsers without <dialog closedby> ---
@@ -1153,15 +1370,15 @@
       }
 
       // --- Deferred Validation ARIA Sync + Fallback ---
-      const linkError = (el, shown) => {
-        const errorId = el.dataset ? el.dataset.error : "";
+      const linkError = (elNode, shown) => {
+        const errorId = elNode.dataset ? elNode.dataset.error : "";
         if (!errorId) return;
-        const ids = (el.getAttribute("aria-describedby") || "")
+        const ids = (elNode.getAttribute("aria-describedby") || "")
           .split(/\s+/)
           .filter((id) => id && id !== errorId);
         if (shown) ids.push(errorId);
-        if (ids.length) el.setAttribute("aria-describedby", ids.join(" "));
-        else el.removeAttribute("aria-describedby");
+        if (ids.length) elNode.setAttribute("aria-describedby", ids.join(" "));
+        else elNode.removeAttribute("aria-describedby");
       };
 
       const announcer = document.createElement("div");
@@ -1180,13 +1397,13 @@
         return (copy.textContent || "").replace(/\s+/g, " ").trim();
       };
 
-      const announceError = (el) => {
-        const error = document.getElementById(el.dataset.error);
+      const announceError = (elNode) => {
+        const error = document.getElementById(elNode.dataset.error);
         if (!error) return;
-        const label = el.labels && el.labels[0] ? `${spokenText(el.labels[0])}: ` : "";
+        const label = elNode.labels && elNode.labels[0] ? `${spokenText(elNode.labels[0])}: ` : "";
         clearTimeout(announceTimer);
         announcer.textContent = "";
-        announcedField = el;
+        announcedField = elNode;
         announceTimer = setTimeout(() => {
           announcer.textContent = label + spokenText(error);
         }, 500);
@@ -1197,37 +1414,37 @@
       const announced = new WeakSet();
       const fallbackDirty = new WeakMap();
 
-      const syncAria = (el, announce = false) => {
-        if (!el || !el.matches || !el.matches("input, select, textarea")) return;
+      const syncAria = (elNode, announce = false) => {
+        if (!elNode || !elNode.matches || !elNode.matches("input, select, textarea")) return;
         let invalid = false;
         if (supportsUserInvalid) {
-          invalid = el.matches(":user-invalid");
+          invalid = elNode.matches(":user-invalid");
         } else {
-          const d = fallbackDirty.get(el);
-          invalid = Boolean(d && d.hasInteracted && d.hasBlurred && !el.validity.valid);
-          el.classList.toggle("user-invalid-fallback", invalid);
+          const d = fallbackDirty.get(elNode);
+          invalid = Boolean(d && d.hasInteracted && d.hasBlurred && !elNode.validity.valid);
+          elNode.classList.toggle("user-invalid-fallback", invalid);
         }
         if (invalid) {
-          if (announce && !announced.has(el)) {
-            announceError(el);
-            announced.add(el);
+          if (announce && !announced.has(elNode)) {
+            announceError(elNode);
+            announced.add(elNode);
           }
-          el.setAttribute("aria-invalid", "true");
-          linkError(el, true);
-          flagged.add(el);
-        } else if (flagged.has(el) || el.getAttribute("aria-invalid") !== "true") {
-          el.setAttribute("aria-invalid", "false");
-          linkError(el, false);
-          flagged.delete(el);
-          announced.delete(el);
-          if (announcedField === el) {
+          elNode.setAttribute("aria-invalid", "true");
+          linkError(elNode, true);
+          flagged.add(elNode);
+        } else if (flagged.has(elNode) || elNode.getAttribute("aria-invalid") !== "true") {
+          elNode.setAttribute("aria-invalid", "false");
+          linkError(elNode, false);
+          flagged.delete(elNode);
+          announced.delete(elNode);
+          if (announcedField === elNode) {
             clearTimeout(announceTimer);
             announcer.textContent = "";
           }
         }
       };
 
-      document.querySelectorAll("input, select, textarea").forEach((el) => syncAria(el));
+      document.querySelectorAll("input, select, textarea").forEach((n) => syncAria(n));
 
       document.addEventListener("blur", (e) => {
         if (!supportsUserInvalid && e.target && e.target.checkValidity) {
@@ -1261,9 +1478,9 @@
 
       document.addEventListener("reset", (e) => {
         setTimeout(() => {
-          [...(e.target.elements || [])].forEach((el) => {
-            fallbackDirty.delete(el);
-            syncAria(el);
+          [...(e.target.elements || [])].forEach((n) => {
+            fallbackDirty.delete(n);
+            syncAria(n);
           });
         });
       }, true);
@@ -1284,37 +1501,124 @@
         return node;
       };
 
+      const plural = (count, singular, pluralWord = `${singular}s`) =>
+        `${count} ${count === 1 ? singular : pluralWord}`;
+
+      const sentenceCase = (slugText) => {
+        const words = String(slugText || "").replace(/[_-]+/g, " ").trim();
+        if (!words) return "";
+        return words.charAt(0).toUpperCase() + words.slice(1);
+      };
+
+      const normalizeHexString = (raw) =>
+        String(raw || "")
+          .trim()
+          .replace(/^0x/i, "")
+          .replace(/[:\-\s]+/g, "")
+          .toLowerCase();
+
+      const suggestMatchPrefix = (advName) => {
+        const trimmed = String(advName || "").trim();
+        if (!trimmed) return "";
+        const stripped = trimmed.replace(/([_\-\s]+[0-9A-Fa-f]{2,8})$/, "");
+        return stripped.length >= 3 ? stripped : trimmed;
+      };
+
+      // Works on both HTTPS/localhost SecureContexts and plain LAN http://<IP>:8000
+      const copyText = async (text) => {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch {
+            // Fall through to selection copy
+          }
+        }
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.top = "-9999px";
+        area.style.opacity = "0";
+        document.body.append(area);
+        area.focus();
+        area.select();
+        let copied = false;
+        try {
+          copied = document.execCommand("copy");
+        } catch {
+          copied = false;
+        } finally {
+          area.remove();
+        }
+        return copied;
+      };
+
       const getToken = () => sessionStorage.getItem(TOKEN_STORAGE_KEY) || "";
       const setToken = (val) => {
         if (val) sessionStorage.setItem(TOKEN_STORAGE_KEY, val);
         else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
       };
 
+      const formatApiError = (data, statusCode) => {
+        if (!data) return `Request failed (${statusCode})`;
+        if (typeof data.detail === "string") return data.detail;
+        if (Array.isArray(data.detail)) {
+          return data.detail
+            .map((item) => {
+              const field = Array.isArray(item.loc) ? item.loc[item.loc.length - 1] : "";
+              const msg = item.msg || "Invalid value";
+              return field && field !== "body" ? `${field}: ${msg}` : msg;
+            })
+            .join(" · ");
+        }
+        return `Request failed (${statusCode})`;
+      };
+
       const showBanner = (message, kind = "info") => {
         const banner = document.getElementById("feedback-banner");
+        const textNode = document.getElementById("feedback-text");
         banner.className = "feedback-banner";
         if (kind === "error") banner.classList.add("is-error");
         if (kind === "ok") banner.classList.add("is-ok");
-        banner.textContent = message;
+        textNode.textContent = message;
         banner.hidden = false;
       };
 
-      const apiFetch = async (path, options = {}) => {
+      const setDialogAlert = (alertId, message) => {
+        const box = document.getElementById(alertId);
+        if (!box) return;
+        if (!message) {
+          box.textContent = "";
+          box.hidden = true;
+        } else {
+          box.textContent = message;
+          box.hidden = false;
+        }
+      };
+
+      document.getElementById("btn-dismiss-banner").addEventListener("click", () => {
+        document.getElementById("feedback-banner").hidden = true;
+      });
+
+      const apiFetch = async (path, options = {}, { customToken = null, suppressAuthModal = false } = {}) => {
         const headers = new Headers(options.headers || {});
-        const token = getToken();
+        const token = customToken !== null ? customToken : getToken();
         if (token) headers.set("Authorization", `Bearer ${token}`);
         if (options.body && !headers.has("Content-Type")) {
           headers.set("Content-Type", "application/json");
         }
         const resp = await fetch(path, { ...options, headers });
         if (resp.status === 401) {
-          document.getElementById("auth-dialog").showModal();
-          throw new Error("API key required. Enter DIEENGS_API_KEY to unlock.");
+          if (!suppressAuthModal) {
+            setDialogAlert("auth-dialog-alert", "");
+            openModal("auth-dialog");
+          }
+          throw new Error("Enter your server API key to continue.");
         }
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
-          const detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data);
-          throw new Error(detail || `Request failed (${resp.status})`);
+          throw new Error(formatApiError(data, resp.status));
         }
         return data;
       };
@@ -1324,7 +1628,7 @@
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, "_")
           .replace(/^_+|_+$/g, "");
-        if (!cleaned) return "custom_ble_device";
+        if (!cleaned || cleaned === "raw") return "custom_ble_device";
         return /^[a-z0-9]/.test(cleaned) ? cleaned : `dev_${cleaned}`;
       };
 
@@ -1334,7 +1638,27 @@
         return { r: parseInt(m[1], 16), g: parseInt(m[2], 16), b: parseInt(m[3], 16) };
       };
 
-      // --- Render Header & Health ---
+      const buildSignalMeter = (rssi, sigTier) => {
+        if (rssi === null || rssi === undefined) return null;
+        const tier = sigTier || (rssi >= -65 ? "strong" : rssi >= -80 ? "fair" : "weak");
+        const labelMap = {
+          strong: `Strong (${rssi} dBm)`,
+          fair: `Fair (${rssi} dBm)`,
+          weak: `Weak (${rssi} dBm — move USB adapter closer)`,
+        };
+        const bars = el("span", { className: `sig-meter ${tier}`, "aria-hidden": "true" }, [
+          el("span"),
+          el("span"),
+          el("span"),
+          el("span"),
+        ]);
+        return el("span", { className: "tabular", style: "display:inline-flex;align-items:center;gap:0.375rem;" }, [
+          bars,
+          el("span", { textContent: labelMap[tier] || `${rssi} dBm` }),
+        ]);
+      };
+
+      // --- Render Header and Health ---
       const renderHealth = () => {
         const statusEl = document.getElementById("bridge-status");
         const footCounts = document.getElementById("footer-counts");
@@ -1342,38 +1666,52 @@
         statusEl.replaceChildren();
 
         if (!state.health) {
-          statusEl.textContent = "Bridge unreachable";
+          statusEl.append(
+            el("span", { className: "status-dot warn", "aria-hidden": "true" }),
+            el("span", { textContent: "Bridge unreachable" })
+          );
           return;
         }
         const h = state.health;
-        const dbusBadge = el("span", {
-          className: h.dbus_ready ? "badge ready" : "badge warn",
-          textContent: h.dbus_ready ? "Bluetooth Ready" : "Adapter Offline (D-Bus)",
-        });
-        statusEl.append(dbusBadge);
+        const adapterReady = Boolean(h.dbus_ready && h.adapter_present !== false);
+        let statusLabel = "Bluetooth ready";
+        if (!h.dbus_ready) statusLabel = "D-Bus socket unavailable";
+        else if (h.adapter_present === false) statusLabel = "No USB Bluetooth adapter detected";
+
+        statusEl.append(
+          el("span", { className: adapterReady ? "status-dot ok" : "status-dot warn", "aria-hidden": "true" }),
+          el("span", { textContent: statusLabel })
+        );
 
         if (h.mqtt_enabled) {
           statusEl.append(
             el("span", {
-              className: h.mqtt_connected ? "badge ready" : "badge warn",
-              textContent: h.mqtt_connected ? "MQTT Connected" : "MQTT Reconnecting",
+              className: h.mqtt_connected ? "tag ready" : "tag warn",
+              textContent: h.mqtt_connected ? "MQTT connected" : "MQTT reconnecting",
             })
           );
         }
 
         if (h.auth_required) {
-          authBtn.textContent = getToken() ? "API Key (Unlocked)" : "Unlock API Key";
+          authBtn.hidden = false;
+          authBtn.textContent = getToken() ? "API key active" : "Enter API key";
         } else {
-          authBtn.textContent = "API Key (Open)";
+          authBtn.hidden = true;
         }
 
-        footCounts.textContent = `${state.drivers.length} active drivers · ${h.catalog_signatures || 50}+ ecosystem signatures`;
+        footCounts.textContent = `${plural(state.drivers.length, "driver")} · ${h.catalog_signatures || 54} BLE signatures`;
       };
 
       // --- Render Configured Devices ---
-      const buildCommandControls = (deviceName, driverMeta) => {
-        const wrap = el("div", { style: "display:flex;flex-direction:column;gap:0.75rem;" });
+      const buildCommandControls = (deviceName, driverMeta, cardNoteEl) => {
+        const wrap = el("div", { className: "cmd-stack" });
         if (!driverMeta || !driverMeta.commands) return wrap;
+
+        const showCardResult = (text, isErr = false) => {
+          cardNoteEl.textContent = text;
+          cardNoteEl.className = isErr ? "card-live-note is-err" : "card-live-note";
+          cardNoteEl.hidden = false;
+        };
 
         const staticRow = el("div", { className: "cmd-buttons" });
         const paramForms = [];
@@ -1385,7 +1723,7 @@
           if (paramKeys.length === 0) {
             const btn = el("button", {
               type: "button",
-              textContent: cmdName.replace(/_/g, " "),
+              textContent: sentenceCase(cmdName),
             });
             btn.addEventListener("click", async () => {
               btn.disabled = true;
@@ -1393,12 +1731,9 @@
                 const res = await apiFetch(`/devices/${encodeURIComponent(deviceName)}/${encodeURIComponent(cmdName)}`, {
                   method: "POST",
                 });
-                showBanner(
-                  `Sent '${cmdName}' to ${deviceName} in ${Math.round(res.duration_ms)} ms (payload ${res.payloads_hex.join(", ")}).`,
-                  "ok"
-                );
+                showCardResult(`${sentenceCase(cmdName)} completed in ${Math.round(res.duration_ms)} ms`);
               } catch (err) {
-                showBanner(err.message, "error");
+                showCardResult(err.message, true);
               } finally {
                 btn.disabled = false;
               }
@@ -1407,7 +1742,6 @@
             continue;
           }
 
-          // RGB Color Picker shortcut when params are r, g, b
           if (
             paramKeys.length === 3 &&
             paramKeys.includes("r") &&
@@ -1421,12 +1755,16 @@
               name: "rgb",
               value: "#4da3ff",
             });
-            const submitBtn = el("button", { type: "submit", className: "compact", textContent: `Set ${cmdName}` });
+            const submitBtn = el("button", {
+              type: "submit",
+              className: "compact",
+              textContent: `Set ${cmdName.replace(/_/g, " ")}`,
+            });
             const form = el(
               "form",
               { className: "param-form", action: `/devices/${deviceName}/${cmdName}`, method: "POST" },
               [
-                el("label", { for: colorId, textContent: `${cmdName} (RGB)` }),
+                el("label", { for: colorId, textContent: `${sentenceCase(cmdName)} (RGB)` }),
                 el("div", { className: "param-inline" }, [colorInput, submitBtn]),
               ]
             );
@@ -1439,9 +1777,9 @@
                   method: "POST",
                   body: JSON.stringify(rgb),
                 });
-                showBanner(`Updated ${deviceName} ${cmdName} in ${Math.round(res.duration_ms)} ms.`, "ok");
+                showCardResult(`${sentenceCase(cmdName)} updated in ${Math.round(res.duration_ms)} ms`);
               } catch (err) {
-                showBanner(err.message, "error");
+                showCardResult(err.message, true);
               } finally {
                 submitBtn.disabled = false;
               }
@@ -1450,7 +1788,6 @@
             continue;
           }
 
-          // Single bounded numeric slider (brightness, position, level)
           if (
             paramKeys.length === 1 &&
             (params[paramKeys[0]].type === "int" || params[paramKeys[0]].type === "float") &&
@@ -1461,7 +1798,7 @@
             const pSpec = params[pKey];
             const rangeId = `range-${deviceName}-${cmdName}-${pKey}`;
             const initVal = pSpec.default !== null && pSpec.default !== undefined ? pSpec.default : Math.round((pSpec.min + pSpec.max) / 2);
-            const outputEl = el("output", { for: rangeId, textContent: String(initVal), style: "min-width:2.5rem;text-align:right;font-weight:600;" });
+            const outputEl = el("output", { for: rangeId, textContent: String(initVal) });
             const rangeInput = el("input", {
               type: "range",
               id: rangeId,
@@ -1479,7 +1816,7 @@
               "form",
               { className: "param-form", action: `/devices/${deviceName}/${cmdName}`, method: "POST" },
               [
-                el("label", { for: rangeId, textContent: `${cmdName} (${pSpec.min}–${pSpec.max})` }),
+                el("label", { for: rangeId, textContent: `${sentenceCase(cmdName)} (${pSpec.min}–${pSpec.max})` }),
                 el("div", { className: "param-inline" }, [rangeInput, outputEl, submitBtn]),
               ]
             );
@@ -1492,9 +1829,9 @@
                   method: "POST",
                   body: JSON.stringify({ [pKey]: val }),
                 });
-                showBanner(`Set ${deviceName} ${cmdName}=${val} in ${Math.round(res.duration_ms)} ms.`, "ok");
+                showCardResult(`${sentenceCase(cmdName)} set to ${val} (${Math.round(res.duration_ms)} ms)`);
               } catch (err) {
-                showBanner(err.message, "error");
+                showCardResult(err.message, true);
               } finally {
                 submitBtn.disabled = false;
               }
@@ -1503,7 +1840,6 @@
             continue;
           }
 
-          // Generic multi-parameter form
           const genericForm = el("form", {
             className: "param-form",
             action: `/devices/${deviceName}/${cmdName}`,
@@ -1518,7 +1854,7 @@
                 sel.append(el("option", { value: ch, textContent: ch }));
               }
               inputs[pKey] = () => sel.value;
-              genericForm.append(el("label", { for: fId, textContent: `${cmdName}: ${pKey}` }), sel);
+              genericForm.append(el("label", { for: fId, textContent: `${sentenceCase(cmdName)}: ${pKey}` }), sel);
             } else {
               const inp = el("input", {
                 type: "text",
@@ -1530,7 +1866,7 @@
                 spellcheck: "false",
               });
               inputs[pKey] = () => (pSpec.type === "int" ? parseInt(inp.value, 10) : inp.value);
-              genericForm.append(el("label", { for: fId, textContent: `${cmdName}: ${pKey}` }), inp);
+              genericForm.append(el("label", { for: fId, textContent: `${sentenceCase(cmdName)}: ${pKey}` }), inp);
             }
           }
           const runBtn = el("button", { type: "submit", className: "compact", textContent: `Run ${cmdName}` });
@@ -1545,9 +1881,9 @@
                 method: "POST",
                 body: JSON.stringify(bodyObj),
               });
-              showBanner(`Executed ${cmdName} on ${deviceName} (${Math.round(res.duration_ms)} ms).`, "ok");
+              showCardResult(`${sentenceCase(cmdName)} completed (${Math.round(res.duration_ms)} ms)`);
             } catch (err) {
-              showBanner(err.message, "error");
+              showCardResult(err.message, true);
             } finally {
               runBtn.disabled = false;
             }
@@ -1569,14 +1905,14 @@
           const scanTrigger = el("button", {
             type: "button",
             className: "primary",
-            textContent: "Scan Nearby Devices",
+            textContent: "Scan nearby devices",
           });
           scanTrigger.addEventListener("click", () => void runScan());
           container.append(
             el("div", { className: "empty-box" }, [
               el("p", {
                 textContent:
-                  "No Bluetooth devices saved yet. Put your SwitchBot, shade motor, desk, or LED controller nearby and scan to add it in one tap.",
+                  "No Bluetooth devices saved yet. Place your SwitchBot, shade motor, desk, or light controller in range and scan to set it up in one step.",
               }),
               scanTrigger,
             ])
@@ -1587,12 +1923,22 @@
         const grid = el("ul", { className: "card-grid" });
         for (const [name, entry] of entries) {
           const driverMeta = state.driverMap.get(entry.driver);
+          const headingText = entry.description ? entry.description : sentenceCase(name);
+          const cardNoteEl = el("p", { className: "card-live-note", role: "status", "aria-live": "polite", hidden: "" });
+
           const apiBtn = el("button", {
             type: "button",
             className: "compact",
-            textContent: "Shortcuts & API",
+            textContent: "Shortcuts and API",
           });
           apiBtn.addEventListener("click", () => openIntegrationDialog(name, entry, driverMeta));
+
+          const editBtn = el("button", {
+            type: "button",
+            className: "compact",
+            textContent: "Edit",
+          });
+          editBtn.addEventListener("click", () => openEditDeviceDialog(name, entry));
 
           const delBtn = el("button", {
             type: "button",
@@ -1602,26 +1948,30 @@
           delBtn.addEventListener("click", () => {
             state.pendingRemoveName = name;
             document.getElementById("remove-dialog-desc").textContent =
-              `Remove '${name}' (${entry.mac}) from devices.yaml?`;
-            document.getElementById("remove-dialog").showModal();
+              `Remove ${headingText} (${name}, ${entry.mac})?`;
+            openModal("remove-dialog");
           });
 
           const card = el("li", { className: "card" }, [
             el("div", { className: "card-top" }, [
               el("div", {}, [
-                el("h3", { textContent: name }),
+                el("h3", { textContent: headingText }),
                 el("p", { className: "meta-row" }, [
+                  el("code", { textContent: name }),
                   el("code", { textContent: entry.mac }),
-                  entry.description ? el("span", { textContent: `· ${entry.description}` }) : null,
                 ]),
               ]),
               el("span", {
-                className: "badge ready",
+                className: "tag ready",
                 textContent: driverMeta ? driverMeta.name : entry.driver,
               }),
             ]),
-            buildCommandControls(name, driverMeta),
-            el("div", { className: "card-footer" }, [apiBtn, delBtn]),
+            buildCommandControls(name, driverMeta, cardNoteEl),
+            cardNoteEl,
+            el("div", { className: "card-footer" }, [
+              apiBtn,
+              el("div", { className: "footer-btn-group" }, [editBtn, delBtn]),
+            ]),
           ]);
           grid.append(card);
         }
@@ -1631,8 +1981,13 @@
       const performRemoveDevice = async (deviceName) => {
         try {
           await apiFetch(`/devices/${encodeURIComponent(deviceName)}`, { method: "DELETE" });
-          showBanner(`Removed '${deviceName}'.`, "ok");
+          showBanner(`Removed ${deviceName}`, "ok");
           await loadCoreData();
+          for (const dev of state.scannedDevices) {
+            if (dev.fingerprint.already_registered === deviceName) {
+              dev.fingerprint.already_registered = null;
+            }
+          }
           renderScanResults();
         } catch (err) {
           showBanner(err.message, "error");
@@ -1644,8 +1999,8 @@
         const capId = `${idPrefix}-caption`;
         const copyBtn = el("button", { type: "button", className: "compact", textContent: "Copy" });
         copyBtn.addEventListener("click", async () => {
-          await navigator.clipboard.writeText(codeText);
-          copyBtn.textContent = "Copied";
+          const ok = await copyText(codeText);
+          copyBtn.textContent = ok ? "Copied" : "Select text manually";
           setTimeout(() => {
             copyBtn.textContent = "Copy";
           }, 1500);
@@ -1658,15 +2013,33 @@
         ]);
       };
 
-      const openIntegrationDialog = (name, entry, driverMeta) => {
-        const origin = window.location.origin;
-        const cmds = driverMeta ? Object.keys(driverMeta.commands) : ["press"];
-        const sampleCmd = cmds[0] || "press";
-        const url = `${origin}/devices/${name}/${sampleCmd}`;
-        const authRequired = Boolean(state.health && state.health.auth_required);
+      const sampleParamsForCommand = (cmdDesc) => {
+        if (!cmdDesc || !cmdDesc.params) return null;
+        const keys = Object.keys(cmdDesc.params);
+        if (keys.length === 0) return null;
+        const out = {};
+        for (const [k, spec] of Object.entries(cmdDesc.params)) {
+          if (spec.default !== null && spec.default !== undefined) out[k] = spec.default;
+          else if (spec.choices && spec.choices.length) out[k] = spec.choices[0];
+          else if (spec.type === "int" || spec.type === "float") out[k] = spec.min !== null ? spec.min : 50;
+          else if (spec.type === "bool") out[k] = true;
+          else out[k] = "01";
+        }
+        return out;
+      };
 
-        document.getElementById("integrate-subtitle").textContent =
-          `Trigger '${name}' from Apple Shortcuts (iPhone, Watch, Mac, Siri), curl, Home Assistant, or MQTT.`;
+      const renderIntegrationSnippets = () => {
+        const ctx = state.integrateContext;
+        if (!ctx) return;
+        const { name, driverMeta } = ctx;
+        const cmdName = document.getElementById("integrate-cmd-select").value;
+        const cmdDesc = driverMeta && driverMeta.commands ? driverMeta.commands[cmdName] : null;
+        const sampleBody = sampleParamsForCommand(cmdDesc);
+
+        const origin = window.location.origin;
+        const url = `${origin}/devices/${name}/${cmdName}`;
+        const authRequired = Boolean(state.health && state.health.auth_required);
+        const mqttPrefix = (state.health && state.health.mqtt_prefix) || "dieengs";
 
         const wrap = document.getElementById("integrate-snippets");
         wrap.replaceChildren();
@@ -1675,56 +2048,87 @@
           `1. Open Apple Shortcuts -> New Shortcut -> Add Action -> "Get Contents of URL"`,
           `2. URL: ${url}`,
           `3. Method: POST`,
-          authRequired
-            ? `4. Headers -> Add "Authorization" : "Bearer <YOUR_DIEENGS_API_KEY>"`
-            : `4. No headers needed (local network mode)`,
-        ].join("\n");
+        ];
+        if (authRequired) {
+          shortcutsSteps.push(`4. Headers -> Add "Authorization" : "Bearer <YOUR_DIEENGS_API_KEY>"`);
+        }
+        if (sampleBody) {
+          shortcutsSteps.push(`5. Request Body: JSON -> ${JSON.stringify(sampleBody)}`);
+        }
 
         const curlLines = [`curl -X POST "${url}"`];
         if (authRequired) curlLines.push(`  -H "Authorization: Bearer $DIEENGS_API_KEY"`);
+        if (sampleBody) {
+          curlLines.push(`  -H "Content-Type: application/json"`);
+          curlLines.push(`  -d '${JSON.stringify(sampleBody)}'`);
+        }
 
+        const mqttPayload = sampleBody
+          ? JSON.stringify({ command: cmdName, params: sampleBody })
+          : cmdName;
         const mqttLines = [
-          `Topic:   dieengs/${name}/set`,
-          `Payload: ${sampleCmd}`,
-          `Result:  dieengs/${name}/result`,
+          `Topic:   ${mqttPrefix}/${name}/set`,
+          `Payload: ${mqttPayload}`,
+          `Result:  ${mqttPrefix}/${name}/result`,
         ].join("\n");
 
         wrap.append(
-          makeSnippetBlock("snip-shortcuts", "Apple Shortcuts / Siri Setup", shortcutsSteps),
-          makeSnippetBlock("snip-curl", "HTTP Command (curl)", curlLines.join(" \\\n")),
-          makeSnippetBlock("snip-mqtt", "MQTT Topic & Payload", mqttLines)
+          makeSnippetBlock("snip-shortcuts", "Apple Shortcuts and Siri", shortcutsSteps.join("\n")),
+          makeSnippetBlock("snip-curl", "HTTP curl", curlLines.join(" \\\n")),
+          makeSnippetBlock("snip-mqtt", "MQTT topic and payload", mqttLines)
         );
-
-        document.getElementById("integrate-dialog").showModal();
       };
 
-      // --- Scan & Auto-Fingerprinting UI ---
+      const openIntegrationDialog = (name, entry, driverMeta) => {
+        state.integrateContext = { name, entry, driverMeta };
+        document.getElementById("integrate-subtitle").textContent =
+          `Trigger ${entry.description || name} (${name}) from iPhone Shortcuts, Home Assistant, scripts, or MQTT.`;
+
+        const isLocal = ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
+        document.getElementById("integrate-localhost-note").hidden = !isLocal;
+
+        const cmdSelect = document.getElementById("integrate-cmd-select");
+        cmdSelect.replaceChildren();
+        const cmds = driverMeta && driverMeta.commands ? Object.keys(driverMeta.commands) : ["press"];
+        for (const c of cmds) {
+          cmdSelect.append(el("option", { value: c, textContent: c }));
+        }
+        renderIntegrationSnippets();
+        openModal("integrate-dialog");
+      };
+
+      document.getElementById("integrate-cmd-select").addEventListener("change", renderIntegrationSnippets);
+
+      // --- Scan and Auto-Fingerprinting UI ---
       const makeScannedCard = (item) => {
         const fp = item.fingerprint;
-        let badgeClass = "badge";
-        let badgeLabel = "Unknown BLE";
+        let tagClass = "tag";
+        let tagLabel = "Unidentified";
         if (fp.support === "ready") {
-          badgeClass = "badge ready";
-          badgeLabel = "Plug & Play";
+          tagClass = "tag ready";
+          tagLabel = "Ready";
         } else if (fp.support === "customizable") {
-          badgeClass = "badge";
-          badgeLabel = "Customizable GATT";
+          tagClass = "tag";
+          tagLabel = "Customizable GATT";
         } else if (fp.support === "encrypted") {
-          badgeClass = "badge warn";
-          badgeLabel = "Encrypted Protocol";
+          tagClass = "tag warn";
+          tagLabel = "Encrypted lock/key";
         } else if (fp.support === "passive") {
-          badgeClass = "badge";
-          badgeLabel = "Broadcast Sensor";
+          tagClass = "tag";
+          tagLabel = "Broadcast sensor";
         } else if (fp.support === "personal") {
-          badgeClass = "badge";
-          badgeLabel = "Personal Device";
+          tagClass = "tag";
+          tagLabel = "Personal device";
         }
 
+        const cardNote = el("p", { className: "card-live-note", role: "status", "aria-live": "polite", hidden: "" });
         const actionRow = el("div", { className: "card-footer" });
+        const leftActions = el("div", { className: "footer-btn-group" });
+
         if (fp.already_registered) {
-          actionRow.append(
+          leftActions.append(
             el("span", {
-              className: "badge ready",
+              className: "tag ready",
               textContent: `Saved as ${fp.already_registered}`,
             })
           );
@@ -1732,23 +2136,60 @@
           const setupBtn = el("button", {
             type: "button",
             className: "primary compact",
-            textContent: "Set Up in 1 Tap",
+            textContent: "Set up",
           });
           setupBtn.addEventListener("click", () => openSetupDialog(item));
-          actionRow.append(setupBtn);
+
+          const testBtn = el("button", {
+            type: "button",
+            className: "compact",
+            textContent: "Test",
+          });
+          testBtn.addEventListener("click", async () => {
+            testBtn.disabled = true;
+            try {
+              const res = await apiFetch("/test", {
+                method: "POST",
+                body: JSON.stringify({ mac: item.mac, driver: fp.suggested_driver }),
+              });
+              cardNote.textContent = `Ran '${res.command}' in ${Math.round(res.duration_ms)} ms`;
+              cardNote.className = "card-live-note";
+              cardNote.hidden = false;
+            } catch (err) {
+              cardNote.textContent = err.message;
+              cardNote.className = "card-live-note is-err";
+              cardNote.hidden = false;
+            } finally {
+              testBtn.disabled = false;
+            }
+          });
+          leftActions.append(setupBtn, testBtn);
+        } else if (fp.support === "customizable" || fp.support === "unknown") {
+          const buildBtn = el("button", {
+            type: "button",
+            className: "compact",
+            textContent: "Inspect and build profile",
+          });
+          buildBtn.addEventListener("click", () => openStudioDialog(item));
+          leftActions.append(buildBtn);
         }
 
-        const studioBtn = el("button", {
-          type: "button",
-          className: "compact",
-          textContent: fp.support === "ready" ? "Inspect GATT" : "Inspect & Build Driver",
-        });
-        studioBtn.addEventListener("click", () => openStudioDialog(item));
-        actionRow.append(studioBtn);
+        actionRow.append(leftActions);
+
+        // Offer secondary GATT inspect link on ready devices without cluttering passive/personal beacons
+        if (fp.support === "ready") {
+          const inspectBtn = el("button", {
+            type: "button",
+            className: "compact",
+            textContent: "Inspect GATT",
+          });
+          inspectBtn.addEventListener("click", () => openStudioDialog(item));
+          actionRow.append(inspectBtn);
+        }
 
         const titleText =
           fp.brand && fp.brand !== "Unknown" && fp.brand !== "Unnamed Beacon"
-            ? `${fp.brand} · ${fp.product}`
+            ? fp.product
             : item.name || fp.product;
 
         return el("li", { className: "card" }, [
@@ -1757,16 +2198,15 @@
               el("h3", { textContent: titleText }),
               el("p", { className: "meta-row" }, [
                 el("code", { textContent: item.mac }),
-                item.name ? el("span", { textContent: `· "${item.name}"` }) : null,
-                item.rssi !== null && item.rssi !== undefined
-                  ? el("span", { textContent: `· ${item.rssi} dBm` })
-                  : null,
+                item.name ? el("span", { textContent: item.name }) : null,
+                buildSignalMeter(item.rssi, fp.signal),
               ]),
             ]),
-            el("span", { className: badgeClass, textContent: badgeLabel }),
+            el("span", { className: tagClass, textContent: tagLabel }),
           ]),
           el("p", { className: "section-sub", textContent: fp.note || "" }),
-          actionRow,
+          cardNote,
+          actionRow.childElementCount > 0 ? actionRow : null,
         ]);
       };
 
@@ -1808,8 +2248,8 @@
             el("div", { className: "empty-box" }, [
               el("p", {
                 textContent: q
-                  ? "No smart devices matched your filter."
-                  : "No smart-home actuators advertised in this scan window. Wake your device or check background devices below.",
+                  ? "No devices matched your filter."
+                  : "No smart-home actuators advertised during this scan. Wake your device or expand background signals below.",
               }),
             ])
           );
@@ -1832,24 +2272,24 @@
         const btn = document.getElementById("btn-scan");
         const summary = document.getElementById("scan-summary");
         btn.disabled = true;
-        btn.textContent = "Scanning (5s)…";
-        summary.textContent = "Listening for Bluetooth LE advertisements…";
+        btn.textContent = "Scanning…";
+        summary.textContent = "Listening for Bluetooth LE advertisements (5 seconds)…";
         try {
           const res = await apiFetch("/scan?timeout=5");
           state.scannedDevices = res.devices || [];
           const readyCount = state.scannedDevices.filter((d) => d.fingerprint.support === "ready").length;
-          summary.textContent = `Found ${res.count} Bluetooth signal(s) in ${Math.round(res.duration_ms)} ms (${readyCount} Plug & Play ready).`;
+          summary.textContent = `Found ${plural(res.count, "Bluetooth signal")} in ${Math.round(res.duration_ms)} ms (${readyCount} ready for instant setup).`;
           renderScanResults();
         } catch (err) {
-          summary.textContent = "Scan could not complete.";
+          summary.textContent = "Scan did not complete.";
           showBanner(err.message, "error");
         } finally {
           btn.disabled = false;
-          btn.textContent = "Scan Nearby";
+          btn.textContent = "Scan nearby";
         }
       };
 
-      // --- One-Tap Setup Dialog ---
+      // --- Setup and Edit Device Dialog ---
       const populateDriverSelect = (selectedId) => {
         const sel = document.getElementById("setup-driver");
         sel.replaceChildren();
@@ -1864,18 +2304,69 @@
       };
 
       const openSetupDialog = (item) => {
+        state.setupEditMode = false;
+        setDialogAlert("setup-dialog-alert", "");
         const fp = item.fingerprint;
+        document.getElementById("setup-dialog-title").textContent = "Set up device";
+        document.getElementById("setup-submit-btn").textContent = "Save device";
         populateDriverSelect(fp.suggested_driver || (state.drivers[0] && state.drivers[0].id));
         document.getElementById("setup-detected-summary").textContent =
-          `Detected ${fp.brand} ${fp.product} (${item.mac}). Confirm a name to save it immediately.`;
-        document.getElementById("setup-name").value = fp.suggested_name || slugify(fp.product);
+          `Detected ${fp.product} (${item.mac}). Test it or choose a room label to save.`;
+        const nameInput = document.getElementById("setup-name");
+        nameInput.readOnly = false;
+        nameInput.value = fp.suggested_name || slugify(fp.product);
         document.getElementById("setup-mac").value = item.mac;
-        document.getElementById("setup-desc").value = `${fp.brand} ${fp.product}`.trim();
-        document.getElementById("setup-dialog").showModal();
+        document.getElementById("setup-desc").value = fp.product || "";
+        openModal("setup-dialog");
       };
+
+      const openEditDeviceDialog = (name, entry) => {
+        state.setupEditMode = true;
+        setDialogAlert("setup-dialog-alert", "");
+        document.getElementById("setup-dialog-title").textContent = `Edit ${name}`;
+        document.getElementById("setup-submit-btn").textContent = "Save changes";
+        populateDriverSelect(entry.driver);
+        document.getElementById("setup-detected-summary").textContent =
+          "Update room label, Bluetooth address, or driver profile.";
+        const nameInput = document.getElementById("setup-name");
+        nameInput.value = name;
+        nameInput.readOnly = true;
+        document.getElementById("setup-mac").value = entry.mac;
+        document.getElementById("setup-desc").value = entry.description || "";
+        openModal("setup-dialog");
+      };
+
+      document.getElementById("btn-setup-test").addEventListener("click", async () => {
+        setDialogAlert("setup-dialog-alert", "");
+        const mac = document.getElementById("setup-mac").value.trim();
+        const driver = document.getElementById("setup-driver").value;
+        if (!mac || !driver) {
+          setDialogAlert("setup-dialog-alert", "Enter a Bluetooth address and driver profile first.");
+          return;
+        }
+        const btn = document.getElementById("btn-setup-test");
+        btn.disabled = true;
+        btn.textContent = "Testing…";
+        try {
+          const res = await apiFetch("/test", {
+            method: "POST",
+            body: JSON.stringify({ mac, driver }),
+          });
+          btn.textContent = `Sent '${res.command}' (${Math.round(res.duration_ms)} ms)`;
+          setTimeout(() => {
+            btn.textContent = "Test device";
+          }, 1800);
+        } catch (err) {
+          setDialogAlert("setup-dialog-alert", err.message);
+          btn.textContent = "Test device";
+        } finally {
+          btn.disabled = false;
+        }
+      });
 
       document.getElementById("setup-form").addEventListener("submit", async (e) => {
         e.preventDefault();
+        setDialogAlert("setup-dialog-alert", "");
         const form = e.currentTarget;
         if (!form.checkValidity()) {
           const firstInvalid = form.querySelector(":invalid");
@@ -1890,13 +2381,17 @@
             driver: document.getElementById("setup-driver").value,
             mac: document.getElementById("setup-mac").value.trim(),
             description: document.getElementById("setup-desc").value.trim(),
+            overwrite: state.setupEditMode,
           };
           const saved = await apiFetch("/devices", {
             method: "POST",
             body: JSON.stringify(payload),
           });
           document.getElementById("setup-dialog").close();
-          showBanner(`Added '${saved.name}' — ready to control right below.`, "ok");
+          showBanner(
+            state.setupEditMode ? `Updated ${saved.name}` : `Saved ${saved.name} — ready under My devices`,
+            "ok"
+          );
           await loadCoreData();
           for (const dev of state.scannedDevices) {
             if (dev.mac.toUpperCase() === saved.device.mac.toUpperCase()) {
@@ -1905,7 +2400,7 @@
           }
           renderScanResults();
         } catch (err) {
-          showBanner(err.message, "error");
+          setDialogAlert("setup-dialog-alert", err.message);
         } finally {
           submitBtn.disabled = false;
         }
@@ -1913,18 +2408,29 @@
 
       // --- Custom Device Studio ---
       let cmdRowCounter = 0;
+
+      const refreshCommandRowRemoveState = () => {
+        const rows = document.querySelectorAll("#studio-cmd-list [data-cmd-row]");
+        for (const r of rows) {
+          const btn = r.querySelector("[data-remove-cmd]");
+          if (btn) btn.disabled = rows.length <= 1;
+        }
+      };
+
       const addStudioCommandRow = (cmdName = "", hexVal = "") => {
         cmdRowCounter += 1;
-        const cId = `studio-cmd-name-${cmdRowCounter}`;
-        const hId = `studio-cmd-hex-${cmdRowCounter}`;
-        const cErr = `studio-cmd-name-err-${cmdRowCounter}`;
-        const hErr = `studio-cmd-hex-err-${cmdRowCounter}`;
+        const rowNum = cmdRowCounter;
+        const cId = `studio-cmd-name-${rowNum}`;
+        const hId = `studio-cmd-hex-${rowNum}`;
+        const cErr = `studio-cmd-name-err-${rowNum}`;
+        const hErr = `studio-cmd-hex-err-${rowNum}`;
 
         const nameInput = el("input", {
           type: "text",
           id: cId,
-          name: `cmd_name_${cmdRowCounter}`,
+          name: `cmd_name_${rowNum}`,
           value: cmdName,
+          placeholder: "press",
           required: "",
           pattern: "[a-z0-9][a-z0-9_\\-]*",
           autocorrect: "off",
@@ -1935,10 +2441,11 @@
         const hexInput = el("input", {
           type: "text",
           id: hId,
-          name: `cmd_hex_${cmdRowCounter}`,
+          name: `cmd_hex_${rowNum}`,
           value: hexVal,
+          placeholder: "570100",
           required: "",
-          pattern: "([0-9a-fA-F]{2}\\s*)+",
+          pattern: "(0[xX])?[0-9a-fA-F]{2}([\\s:\\-]*[0-9a-fA-F]{2})*",
           autocorrect: "off",
           autocapitalize: "none",
           spellcheck: "false",
@@ -1951,24 +2458,25 @@
           type: "button",
           className: "compact danger",
           textContent: "Remove",
-          "aria-label": "Remove command row",
+          "data-remove-cmd": "1",
+          "aria-label": `Remove command row ${rowNum}`,
         });
 
         const row = el("li", { className: "cmd-row", "data-cmd-row": "1" }, [
-          el("div", {}, [
-            el("label", { for: cId, className: "visually-hidden", textContent: "Command Name" }),
+          el("div", { className: "field", style: "margin-block-end:0;" }, [
+            el("label", { for: cId, className: "visually-hidden", textContent: `Command name ${rowNum}` }),
             nameInput,
             el("div", { id: cErr, className: "error-msg" }, [
-              el("span", { role: "img", "aria-label": "Error", textContent: "!" }),
-              " Lowercase command slug (for example press or on).",
+              el("span", { role: "img", "aria-label": "Error", textContent: "Error" }),
+              el("span", { textContent: "Use lowercase letters, numbers, _ or -." }),
             ]),
           ]),
-          el("div", {}, [
-            el("label", { for: hId, className: "visually-hidden", textContent: "Hex Payload" }),
+          el("div", { className: "field", style: "margin-block-end:0;" }, [
+            el("label", { for: hId, className: "visually-hidden", textContent: `Hex payload ${rowNum}` }),
             hexInput,
             el("div", { id: hErr, className: "error-msg" }, [
-              el("span", { role: "img", "aria-label": "Error", textContent: "!" }),
-              " Even-length hex bytes (for example 570100).",
+              el("span", { role: "img", "aria-label": "Error", textContent: "Error" }),
+              el("span", { textContent: "Enter even-length hex bytes such as 570100." }),
             ]),
           ]),
           removeBtn,
@@ -1977,43 +2485,89 @@
         removeBtn.addEventListener("click", () => {
           if (document.querySelectorAll("#studio-cmd-list [data-cmd-row]").length > 1) {
             row.remove();
+            refreshCommandRowRemoveState();
           }
         });
         document.getElementById("studio-cmd-list").append(row);
+        refreshCommandRowRemoveState();
+      };
+
+      const renderCustomDriversInStudio = () => {
+        const wrap = document.getElementById("studio-custom-profiles-wrap");
+        const list = document.getElementById("studio-custom-profiles-list");
+        list.replaceChildren();
+        const customDrivers = state.drivers.filter((d) => d.custom);
+        if (customDrivers.length === 0) {
+          wrap.hidden = true;
+          return;
+        }
+        wrap.hidden = false;
+        for (const drv of customDrivers) {
+          const delBtn = el("button", {
+            type: "button",
+            className: "compact danger",
+            textContent: "Delete",
+          });
+          delBtn.addEventListener("click", async () => {
+            setDialogAlert("studio-dialog-alert", "");
+            delBtn.disabled = true;
+            try {
+              await apiFetch(`/drivers/yaml/${encodeURIComponent(drv.id)}`, { method: "DELETE" });
+              await loadCoreData();
+              renderCustomDriversInStudio();
+            } catch (err) {
+              setDialogAlert("studio-dialog-alert", err.message);
+            } finally {
+              delBtn.disabled = false;
+            }
+          });
+          list.append(
+            el("li", { className: "custom-drv-item" }, [
+              el("span", { textContent: `${drv.name} (${drv.id})` }),
+              delBtn,
+            ])
+          );
+        }
       };
 
       const openStudioDialog = (scannedItem = null) => {
+        setDialogAlert("studio-dialog-alert", "");
         document.getElementById("gatt-results").replaceChildren();
         document.getElementById("studio-test-status").textContent = "";
         document.getElementById("studio-yaml-preview-wrap").hidden = true;
         document.getElementById("studio-cmd-list").replaceChildren();
+        const alsoSave = document.getElementById("studio-also-save-device");
 
         if (scannedItem) {
           document.getElementById("studio-mac").value = scannedItem.mac || "";
-          const baseTitle = scannedItem.name || scannedItem.fingerprint.product || "Custom BLE Device";
+          const baseTitle = scannedItem.name || scannedItem.fingerprint.product || "Custom BLE device";
           document.getElementById("studio-driver-name").value = baseTitle;
           document.getElementById("studio-driver-id").value = slugify(baseTitle);
-          document.getElementById("studio-match-prefix").value = scannedItem.name || "";
+          document.getElementById("studio-match-prefix").value = suggestMatchPrefix(scannedItem.name);
+          alsoSave.checked = true;
         } else {
           document.getElementById("studio-mac").value = "";
           document.getElementById("studio-driver-name").value = "";
           document.getElementById("studio-driver-id").value = "";
           document.getElementById("studio-match-prefix").value = "";
+          alsoSave.checked = false;
         }
         document.getElementById("studio-char-uuid").value = "";
         document.getElementById("studio-test-hex").value = "";
         addStudioCommandRow("press", "");
-
-        document.getElementById("studio-dialog").showModal();
+        renderCustomDriversInStudio();
+        openModal("studio-dialog");
       };
 
       document.getElementById("btn-open-studio").addEventListener("click", () => openStudioDialog(null));
       document.getElementById("btn-add-cmd-row").addEventListener("click", () => addStudioCommandRow("", ""));
 
       document.getElementById("btn-inspect-gatt").addEventListener("click", async () => {
+        setDialogAlert("studio-dialog-alert", "");
         const macInput = document.getElementById("studio-mac");
         const mac = macInput.value.trim();
         if (!mac) {
+          setDialogAlert("studio-dialog-alert", "Enter a Bluetooth address to inspect its GATT services.");
           macInput.focus();
           return;
         }
@@ -2021,17 +2575,18 @@
         const out = document.getElementById("gatt-results");
         btn.disabled = true;
         btn.textContent = "Connecting…";
-        out.replaceChildren(el("p", { className: "meta-row", textContent: `Connecting to ${mac} via BlueZ…` }));
+        out.replaceChildren(el("p", { className: "meta-row", textContent: `Connecting to ${mac}…` }));
 
         try {
           const info = await apiFetch(`/explore/${encodeURIComponent(mac)}`);
           out.replaceChildren();
           const writable = info.writable_characteristics || [];
+          const totalServices = (info.services || []).length;
           if (writable.length === 0) {
             out.append(
               el("p", {
                 className: "meta-row",
-                textContent: `Connected in ${Math.round(info.duration_ms)} ms, but no writable GATT characteristics were reported.`,
+                textContent: `Connected in ${Math.round(info.duration_ms)} ms across ${plural(totalServices, "GATT service")}, with 0 writable characteristics exposed.`,
               })
             );
             return;
@@ -2039,7 +2594,7 @@
           out.append(
             el("p", {
               className: "meta-row",
-              textContent: `Found ${writable.length} writable characteristic(s) in ${Math.round(info.duration_ms)} ms — tap one to select:`,
+              textContent: `Found ${plural(writable.length, "writable characteristic")} in ${Math.round(info.duration_ms)} ms — select one:`,
             })
           );
           const list = el("ul", { className: "char-pills" });
@@ -2059,7 +2614,6 @@
             list.append(el("li", {}, [pill]));
           }
           out.append(list);
-          // Pre-select the first writable characteristic automatically
           if (!document.getElementById("studio-char-uuid").value) {
             const first = writable[0];
             document.getElementById("studio-char-uuid").value = first.uuid;
@@ -2082,7 +2636,7 @@
         const response = document.getElementById("studio-response").checked;
         const statusLine = document.getElementById("studio-test-status");
         if (!mac || !uuid || !hex) {
-          statusLine.textContent = "Enter MAC, Characteristic UUID, and Test Hex Bytes first.";
+          statusLine.textContent = "Enter Bluetooth address, characteristic UUID, and test hex bytes first.";
           return;
         }
         const btn = document.getElementById("btn-test-raw");
@@ -2098,7 +2652,7 @@
               response,
             }),
           });
-          statusLine.textContent = `Write succeeded in ${Math.round(res.duration_ms)} ms (payload ${res.payloads_hex.join(", ")}).`;
+          statusLine.textContent = `Write succeeded in ${Math.round(res.duration_ms)} ms (${res.payloads_hex.join(", ")})`;
         } catch (err) {
           statusLine.textContent = `Write error: ${err.message}`;
         } finally {
@@ -2107,26 +2661,26 @@
       });
 
       document.getElementById("btn-add-tested-cmd").addEventListener("click", () => {
-        const hex = document.getElementById("studio-test-hex").value.trim();
-        if (!hex) return;
+        const cleanHex = normalizeHexString(document.getElementById("studio-test-hex").value);
+        if (!cleanHex) return;
         const rows = document.querySelectorAll("#studio-cmd-list [data-cmd-row]");
         for (const r of rows) {
           const inputs = r.querySelectorAll("input");
           if (inputs[1] && !inputs[1].value.trim()) {
-            inputs[1].value = hex;
+            inputs[1].value = cleanHex;
             syncAria(inputs[1]);
             return;
           }
         }
-        addStudioCommandRow(`cmd_${rows.length + 1}`, hex);
+        addStudioCommandRow(`cmd_${rows.length + 1}`, cleanHex);
       });
 
       document.getElementById("btn-copy-yaml").addEventListener("click", async () => {
         const txt = document.getElementById("studio-yaml-code").textContent || "";
         if (!txt) return;
-        await navigator.clipboard.writeText(txt);
+        const ok = await copyText(txt);
         const btn = document.getElementById("btn-copy-yaml");
-        btn.textContent = "Copied YAML";
+        btn.textContent = ok ? "Copied YAML" : "Select YAML manually";
         setTimeout(() => {
           btn.textContent = "Copy YAML";
         }, 1500);
@@ -2134,18 +2688,30 @@
 
       document.getElementById("studio-form").addEventListener("submit", async (e) => {
         e.preventDefault();
+        setDialogAlert("studio-dialog-alert", "");
         const form = e.currentTarget;
+        const alsoSaveDevice = document.getElementById("studio-also-save-device").checked;
+        const mac = document.getElementById("studio-mac").value.trim();
+
+        if (alsoSaveDevice && !mac) {
+          setDialogAlert(
+            "studio-dialog-alert",
+            "Enter a Bluetooth address or uncheck 'Also add this Bluetooth address to My devices'."
+          );
+          document.getElementById("studio-mac").focus();
+          return;
+        }
         if (!form.checkValidity()) {
           const firstInvalid = form.querySelector(":invalid");
           if (firstInvalid) firstInvalid.focus();
           return;
         }
+
         const submitBtn = document.getElementById("studio-submit-btn");
         submitBtn.disabled = true;
         try {
           const driverId = document.getElementById("studio-driver-id").value.trim();
           const driverName = document.getElementById("studio-driver-name").value.trim();
-          const mac = document.getElementById("studio-mac").value.trim();
           const charUuid = document.getElementById("studio-char-uuid").value.trim();
           const response = document.getElementById("studio-response").checked;
           const matchPrefix = document.getElementById("studio-match-prefix").value.trim();
@@ -2154,7 +2720,7 @@
           for (const row of document.querySelectorAll("#studio-cmd-list [data-cmd-row]")) {
             const inputs = row.querySelectorAll("input");
             const cName = inputs[0].value.trim();
-            const cHex = inputs[1].value.trim();
+            const cHex = normalizeHexString(inputs[1].value);
             if (cName && cHex) {
               commands[cName] = { payload_hex: cHex };
             }
@@ -2175,37 +2741,42 @@
             body: JSON.stringify(profileBody),
           });
 
+          let savedDeviceNote = "";
           await loadCoreData();
-          const usedNames = new Set(Object.keys(state.devices));
-          let devName = slugify(driverId);
-          let suffix = 2;
-          while (usedNames.has(devName) && state.devices[devName].mac.toUpperCase() !== mac.toUpperCase()) {
-            devName = `${slugify(driverId)}_${suffix}`;
-            suffix += 1;
+          if (alsoSaveDevice && mac) {
+            const usedNames = new Set(Object.keys(state.devices));
+            let devName = slugify(driverId);
+            let suffix = 2;
+            while (usedNames.has(devName) && state.devices[devName].mac.toUpperCase() !== mac.toUpperCase()) {
+              devName = `${slugify(driverId)}_${suffix}`;
+              suffix += 1;
+            }
+            await apiFetch("/devices", {
+              method: "POST",
+              body: JSON.stringify({
+                name: devName,
+                mac,
+                driver: driverId,
+                description: driverName,
+                overwrite: true,
+              }),
+            });
+            savedDeviceNote = ` and added ${devName}`;
+            await loadCoreData();
           }
 
-          await apiFetch("/devices", {
-            method: "POST",
-            body: JSON.stringify({
-              name: devName,
-              mac,
-              driver: driverId,
-              description: driverName,
-            }),
-          });
-
-          await loadCoreData();
+          renderCustomDriversInStudio();
           document.getElementById("studio-yaml-code").textContent = drvRes.yaml || "";
           document.getElementById("studio-yaml-preview-wrap").hidden = false;
-          showBanner(`Saved profile '${driverId}' and added device '${devName}'.`, "ok");
+          showBanner(`Saved profile ${driverId}${savedDeviceNote}`, "ok");
         } catch (err) {
-          showBanner(err.message, "error");
+          setDialogAlert("studio-dialog-alert", err.message);
         } finally {
           submitBtn.disabled = false;
         }
       });
 
-      // --- Search Filter & Auth Events ---
+      // --- Search Filter and Auth Events ---
       document.getElementById("scan-filter-form").addEventListener("submit", (e) => e.preventDefault());
       document.getElementById("scan-filter-input").addEventListener("input", (e) => {
         state.filterQuery = e.target.value || "";
@@ -2215,8 +2786,9 @@
       document.getElementById("btn-scan").addEventListener("click", () => void runScan());
 
       document.getElementById("btn-open-auth").addEventListener("click", () => {
+        setDialogAlert("auth-dialog-alert", "");
         document.getElementById("auth-token-input").value = getToken();
-        document.getElementById("auth-dialog").showModal();
+        openModal("auth-dialog");
       });
 
       document.getElementById("btn-toggle-token").addEventListener("click", (e) => {
@@ -2232,20 +2804,34 @@
         setToken("");
         document.getElementById("auth-token-input").value = "";
         document.getElementById("auth-dialog").close();
+        state.devices = {};
         renderHealth();
+        renderDevices();
       });
 
       document.getElementById("auth-form").addEventListener("submit", async (e) => {
         e.preventDefault();
+        setDialogAlert("auth-dialog-alert", "");
         const form = e.currentTarget;
         if (!form.checkValidity()) {
           const firstInvalid = form.querySelector(":invalid");
           if (firstInvalid) firstInvalid.focus();
           return;
         }
-        setToken(document.getElementById("auth-token-input").value.trim());
-        document.getElementById("auth-dialog").close();
-        await loadCoreData();
+        const candidate = document.getElementById("auth-token-input").value.trim();
+        const submitBtn = document.getElementById("auth-submit-btn");
+        submitBtn.disabled = true;
+        try {
+          // Verify candidate key against the server before storing or closing modal
+          await apiFetch("/drivers", {}, { customToken: candidate, suppressAuthModal: true });
+          setToken(candidate);
+          document.getElementById("auth-dialog").close();
+          await loadCoreData();
+        } catch {
+          setDialogAlert("auth-dialog-alert", "Invalid API key. Check DIEENGS_API_KEY on the server.");
+        } finally {
+          submitBtn.disabled = false;
+        }
       });
 
       // --- Initial Bootstrap ---
@@ -2258,8 +2844,18 @@
         }
         renderHealth();
 
+        if (state.health && state.health.auth_required && !getToken()) {
+          renderDevices();
+          setDialogAlert("auth-dialog-alert", "");
+          openModal("auth-dialog");
+          return;
+        }
+
         try {
-          const [drvData, devData] = await Promise.all([apiFetch("/drivers"), apiFetch("/devices")]);
+          const [drvData, devData] = await Promise.all([
+            apiFetch("/drivers", {}, { suppressAuthModal: true }),
+            apiFetch("/devices", {}, { suppressAuthModal: true }),
+          ]);
           state.drivers = drvData.drivers || [];
           state.driverMap = new Map(state.drivers.map((d) => [d.id, d]));
           state.devices = devData.devices || {};
@@ -2267,8 +2863,11 @@
           renderDevices();
         } catch (err) {
           renderDevices();
-          if (state.health && state.health.auth_required && !getToken()) {
-            document.getElementById("auth-dialog").showModal();
+          if (state.health && state.health.auth_required) {
+            setToken("");
+            renderHealth();
+            setDialogAlert("auth-dialog-alert", "Session key expired or invalid. Enter your API key.");
+            openModal("auth-dialog");
           } else {
             showBanner(err.message, "error");
           }

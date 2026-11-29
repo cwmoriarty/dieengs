@@ -148,7 +148,7 @@ fi
 
 echo "==> Running installer inside LXC $CTID..."
 if [[ -n "$API_KEY" ]]; then
-  pct exec "$CTID" -- bash /opt/dieengs/lxc/install.sh --api-key "$API_KEY"
+  pct exec "$CTID" -- env DIEENGS_API_KEY="$API_KEY" bash /opt/dieengs/lxc/install.sh
 else
   pct exec "$CTID" -- bash /opt/dieengs/lxc/install.sh
 fi
@@ -159,6 +159,6 @@ echo "DieEngs LXC $CTID is ready."
 echo "  Config inside LXC: /etc/dieengs/devices.yaml"
 echo "  Env inside LXC:    /etc/dieengs/dieengs.env"
 if [[ -n "$LXC_IP" ]]; then
+  echo "  Browser setup UI:  http://${LXC_IP}:8000"
   echo "  Health check:      curl http://${LXC_IP}:8000/health"
-  echo "  BLE scan:          curl \"http://${LXC_IP}:8000/scan?timeout=5\""
 fi

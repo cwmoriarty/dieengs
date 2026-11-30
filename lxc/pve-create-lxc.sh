@@ -8,7 +8,7 @@ set -euo pipefail
 #   bash lxc/pve-create-lxc.sh
 #
 # Optional environment overrides:
-#   CTID=120 HOSTNAME=dieengs UNPRIVILEGED=1 BRIDGE=vmbr0 MEMORY=512 DISK_GB=2 \
+#   CTID=120 CT_HOSTNAME=dieengs UNPRIVILEGED=1 BRIDGE=vmbr0 MEMORY=512 DISK_GB=2 \
 #   ROOTFS_STORAGE=local-lvm TEMPLATE_STORAGE=local DIEENGS_API_KEY=secret \
 #   bash lxc/pve-create-lxc.sh
 
@@ -87,6 +87,14 @@ pct create "$CTID" "${TEMPLATE_STORAGE}:vztmpl/${TEMPLATE_NAME}" \
   --features nesting=1 \
   --onboot 1
 
+cleanup_hint() {
+  echo "" >&2
+  echo "error: provisioning failed for LXC ${CTID}." >&2
+  echo "To clean up the partial container, run:" >&2
+  echo "  pct stop ${CTID} && pct destroy ${CTID}" >&2
+}
+trap cleanup_hint ERR
+
 cat >>"/etc/pve/lxc/${CTID}.conf" <<'EOF'
 lxc.mount.entry: /run/dbus run/host-dbus none bind,ro,create=dir 0 0
 EOF
@@ -95,12 +103,18 @@ echo "==> Starting LXC $CTID..."
 pct start "$CTID"
 
 echo "==> Waiting for network inside LXC $CTID..."
+NET_READY=0
 for _ in {1..20}; do
   if pct exec "$CTID" -- getent hosts deb.debian.org >/dev/null 2>&1; then
+    NET_READY=1
     break
   fi
   sleep 1
 done
+if [[ "$NET_READY" -ne 1 ]]; then
+  echo "error: LXC $CTID did not reach deb.debian.org within 20s; check bridge '$BRIDGE' and IP_CONFIG='$IP_CONFIG'." >&2
+  exit 1
+fi
 
 if [[ -f "$REPO_ROOT/pyproject.toml" ]]; then
   echo "==> Copying DieEngs source into LXC $CTID:/opt/dieengs..."
@@ -172,7 +186,9 @@ EOF
   pct exec "$CTID" -- systemctl restart dieengs.service || true
 fi
 
-LXC_IP="$(pct exec "$CTID" -- hostname -I 2>/dev/null | awk '{print $1}' || true)"
+trap - ERR
+
+LXC_IP="$(pct exec "$CTID" -- ip -4 -o addr show dev eth0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1 || true)"
 EFFECTIVE_API_KEY="$API_KEY"
 if [[ -z "$EFFECTIVE_API_KEY" ]]; then
   EFFECTIVE_API_KEY="$(pct exec "$CTID" -- awk -F= '/^DIEENGS_API_KEY=/ {sub(/^[^=]*=/, ""); print}' /etc/dieengs/dieengs.env 2>/dev/null | tail -n1 | tr -d '\r' || true)"

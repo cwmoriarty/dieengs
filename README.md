@@ -1,6 +1,8 @@
 # DieEngs
 
-DieEngs is a small two-way Bluetooth LE (BLE) to HTTP and MQTT bridge. It runs in Docker or a native Proxmox VE LXC container on a Linux host with a USB Bluetooth dongle.
+DieEngs is a small two-way Bluetooth to WiFi  ( HTTP and MQTT ) bridge, designed to replace the need for many proprietary "smart" hubs that do just that for their specific products. 
+
+It runs in Docker or a native Proxmox VE LXC container on any Linux host with a USB Bluetooth dongle.
 
 Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.12 service. You can send GATT writes to SwitchBot bots, SOMA shades, desks, LED strips, and custom BLE hardware from one bridge.
 
@@ -37,7 +39,7 @@ Clone the repo on your Proxmox VE host and run the LXC builder as `root`:
 ```bash
 git clone https://github.com/cwmoriarty/dieengs.git
 cd dieengs
-DIEENGS_API_KEY="replace-with-a-secret-token" bash lxc/pve-create-lxc.sh
+UNPRIVILEGED=0 DIEENGS_API_KEY="create-a-secret-token" bash lxc/pve-create-lxc.sh
 ```
 
 What [lxc/pve-create-lxc.sh](lxc/pve-create-lxc.sh) sets up:

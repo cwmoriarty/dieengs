@@ -10,7 +10,10 @@ from typing import Any
 from config import Settings
 from core.ble_manager import BLEError, BLEManager, inspect_ble_environment
 from core.fingerprints import fingerprint_device, sort_scanned_devices
+from core.mdns import detect_local_ip
+from core.qr import build_onboarding_url, render_terminal_qr
 from core.registry import DeviceRegistry, RawWriteRequest, UnknownDeviceError, execute_raw_write
+from core.sensors import decode_passive_readings
 from drivers.base import BaseDriver, DriverError
 from drivers.loader import load_driver_registry
 from drivers.schema import export_json_schema
@@ -92,6 +95,7 @@ async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[
                     "name": d.name,
                     "rssi": d.rssi,
                     "service_uuids": d.service_uuids,
+                    "readings": decode_passive_readings(d),
                     "fingerprint": fingerprint_device(d, drivers, existing_map),
                 }
                 for d in res.devices
@@ -133,6 +137,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("doctor", help="Check BLE/D-Bus environment, LXC mapping, and config")
 
+    qr_p = sub.add_parser("qr", help="Print a terminal QR code to open the dashboard on your phone")
+    qr_p.add_argument("--url", type=str, default=None, help="Explicit base URL (default: auto LAN IP)")
+    qr_p.add_argument(
+        "--include-token",
+        action="store_true",
+        help="Embed DIEENGS_API_KEY in the URL fragment so scanning unlocks the browser tab",
+    )
+
     raw_p = sub.add_parser("raw", help="Send a Tier 1 raw GATT write")
     raw_p.add_argument("--mac", required=True)
     raw_p.add_argument("--uuid", required=True)
@@ -166,6 +178,14 @@ def main(argv: list[str] | None = None) -> int:
             for meta in registry.list_metadata():
                 cmds = ", ".join(meta.commands.keys())
                 print(f"  - [{meta.tier}] {meta.id}: {meta.name} ({cmds})")
+            return 0
+
+        if args.subcommand == "qr":
+            base_url = args.url or f"http://{detect_local_ip()}:{settings.port}"
+            token = settings.api_key if args.include_token else None
+            full_url = build_onboarding_url(base_url, api_key=token)
+            print(render_terminal_qr(full_url))
+            print(f"Dashboard URL: {base_url}")
             return 0
 
         if args.subcommand == "doctor":

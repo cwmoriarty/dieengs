@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
+import secrets
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +13,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from core.automation import SceneEntry, ScheduleEntry, WebhookEntry
 from core.ble_manager import (
     BLEManager,
     BleExecutionOptions,
@@ -27,7 +30,7 @@ _DEVICE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 class UnknownDeviceError(Exception):
-    """Requested device name is not present in devices.yaml."""
+    """Requested device, scene, schedule, or webhook is not registered."""
 
 
 class DuplicateDeviceError(Exception):
@@ -84,16 +87,19 @@ def validate_device_slug(raw_name: str) -> str:
     clean_name = raw_name.strip().lower()
     if not _DEVICE_NAME_RE.match(clean_name) or clean_name == "raw":
         raise ValueError(
-            "Device name must use lowercase letters, numbers, '_' or '-', and cannot be 'raw'."
+            "Name must use lowercase letters, numbers, '_' or '-', and cannot be 'raw'."
         )
     return clean_name
 
 
 class DevicesConfig(BaseModel):
     devices: dict[str, DeviceEntry] = Field(default_factory=dict)
+    webhooks: dict[str, WebhookEntry] = Field(default_factory=dict)
+    scenes: dict[str, SceneEntry] = Field(default_factory=dict)
+    schedules: dict[str, ScheduleEntry] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _normalize_device_keys(self) -> DevicesConfig:
+    def _normalize_keys(self) -> DevicesConfig:
         normalized: dict[str, DeviceEntry] = {}
         for raw_key, entry in self.devices.items():
             clean_key = validate_device_slug(raw_key)
@@ -112,15 +118,22 @@ class ResolvedDevice:
 
 
 class DeviceRegistry:
-    """Maps friendly names (like front_door_buzzer) to MAC addresses and drivers."""
+    """Maps friendly names to BLE MACs/drivers plus scoped webhooks, scenes, and schedules."""
 
     def __init__(
         self,
         devices: dict[str, DeviceEntry] | None = None,
         driver_registry: DriverRegistry | None = None,
         devices_file: Path | None = None,
+        *,
+        webhooks: dict[str, WebhookEntry] | None = None,
+        scenes: dict[str, SceneEntry] | None = None,
+        schedules: dict[str, ScheduleEntry] | None = None,
     ) -> None:
         self._devices: dict[str, DeviceEntry] = dict(devices or {})
+        self._webhooks: dict[str, WebhookEntry] = dict(webhooks or {})
+        self._scenes: dict[str, SceneEntry] = dict(scenes or {})
+        self._schedules: dict[str, ScheduleEntry] = dict(schedules or {})
         self._driver_registry = driver_registry
         self._devices_file = devices_file
 
@@ -158,18 +171,47 @@ class DeviceRegistry:
             devices=config.devices,
             driver_registry=driver_registry,
             devices_file=devices_file,
+            webhooks=config.webhooks,
+            scenes=config.scenes,
+            schedules=config.schedules,
         )
 
-    def _persist_snapshot(self, snapshot: dict[str, DeviceEntry]) -> None:
+    def _persist_snapshot(
+        self,
+        devices: dict[str, DeviceEntry],
+        webhooks: dict[str, WebhookEntry] | None = None,
+        scenes: dict[str, SceneEntry] | None = None,
+        schedules: dict[str, ScheduleEntry] | None = None,
+    ) -> None:
         if self._devices_file is None:
             return
         self._devices_file.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
+        wh = self._webhooks if webhooks is None else webhooks
+        sc = self._scenes if scenes is None else scenes
+        sh = self._schedules if schedules is None else schedules
+
+        payload: dict[str, Any] = {
             "devices": {
-                name: snapshot[name].model_dump(exclude_defaults=True, exclude_none=True)
-                for name in sorted(snapshot.keys())
+                name: devices[name].model_dump(exclude_defaults=True, exclude_none=True)
+                for name in sorted(devices.keys())
             }
         }
+        if wh:
+            payload["webhooks"] = {
+                tok: wh[tok].model_dump(exclude_defaults=True, exclude_none=True)
+                for tok in sorted(wh.keys())
+            }
+        if sc:
+            payload["scenes"] = {
+                name: sc[name].model_dump(exclude_defaults=True, exclude_none=True)
+                for name in sorted(sc.keys())
+            }
+        if sh:
+            payload["schedules"] = {
+                sid: sh[sid].model_dump(exclude_defaults=True, exclude_none=True)
+                for sid in sorted(sh.keys())
+            }
+
         yaml_text = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
         fd, tmp_name = tempfile.mkstemp(
             dir=self._devices_file.parent,
@@ -182,7 +224,6 @@ class DeviceRegistry:
             try:
                 os.replace(tmp_name, self._devices_file)
             except OSError:
-                # Single-file Docker bind mounts raise EBUSY/EXDEV on rename; write in place.
                 Path(tmp_name).unlink(missing_ok=True)
                 self._devices_file.write_text(yaml_text, encoding="utf-8")
         except BaseException:
@@ -212,15 +253,129 @@ class DeviceRegistry:
         self._devices = staged
         return ResolvedDevice(name=clean_name, entry=entry, driver=driver)
 
-    def remove_device(self, name: str) -> None:
+    def remove_device(self, name: str) -> DeviceEntry:
         """Remove a device on disk first, then swap into memory."""
         clean_name = name.strip().lower()
         if clean_name not in self._devices:
             raise UnknownDeviceError(f"Device '{clean_name}' is not registered in devices.yaml.")
         staged = dict(self._devices)
-        del staged[clean_name]
+        removed = staged.pop(clean_name)
         self._persist_snapshot(staged)
         self._devices = staged
+        return removed
+
+    # --- Scoped Webhooks ---
+    def create_webhook(self, entry: WebhookEntry) -> tuple[str, WebhookEntry]:
+        resolved = self.get(entry.device)
+        if entry.command not in resolved.driver.metadata().commands:
+            raise ValueError(
+                f"Driver '{resolved.entry.driver}' has no command '{entry.command}'."
+            )
+        token = secrets.token_urlsafe(18)
+        staged = dict(self._webhooks)
+        staged[token] = entry
+        self._persist_snapshot(self._devices, webhooks=staged)
+        self._webhooks = staged
+        return token, entry
+
+    def get_webhook(self, token: str) -> WebhookEntry:
+        entry = self._webhooks.get(token)
+        if entry is None:
+            raise UnknownDeviceError("Webhook token not found.")
+        return entry
+
+    def remove_webhook(self, token: str) -> None:
+        if token not in self._webhooks:
+            raise UnknownDeviceError("Webhook token not found.")
+        staged = dict(self._webhooks)
+        del staged[token]
+        self._persist_snapshot(self._devices, webhooks=staged)
+        self._webhooks = staged
+
+    def list_webhooks(self) -> dict[str, WebhookEntry]:
+        return {k: self._webhooks[k] for k in sorted(self._webhooks.keys())}
+
+    # --- Scenes ---
+    def save_scene(self, name: str, scene: SceneEntry) -> tuple[str, SceneEntry]:
+        clean = validate_device_slug(name)
+        for step in scene.steps:
+            resolved = self.get(step.device)
+            if step.command not in resolved.driver.metadata().commands:
+                raise ValueError(
+                    f"Device '{step.device}' does not support command '{step.command}'."
+                )
+        staged = dict(self._scenes)
+        staged[clean] = scene
+        self._persist_snapshot(self._devices, scenes=staged)
+        self._scenes = staged
+        return clean, scene
+
+    def remove_scene(self, name: str) -> None:
+        clean = name.strip().lower()
+        if clean not in self._scenes:
+            raise UnknownDeviceError(f"Scene '{clean}' not found.")
+        staged = dict(self._scenes)
+        del staged[clean]
+        self._persist_snapshot(self._devices, scenes=staged)
+        self._scenes = staged
+
+    def list_scenes(self) -> dict[str, SceneEntry]:
+        return {k: self._scenes[k] for k in sorted(self._scenes.keys())}
+
+    async def run_scene(self, ble_manager: BLEManager, name: str) -> dict[str, Any]:
+        clean = name.strip().lower()
+        scene = self._scenes.get(clean)
+        if scene is None:
+            raise UnknownDeviceError(f"Scene '{clean}' not found.")
+        results: list[dict[str, Any]] = []
+        for step in scene.steps:
+            resolved, res = await self.trigger(
+                ble_manager,
+                step.device,
+                step.command,
+                step.params or None,
+            )
+            results.append(
+                {
+                    "device": resolved.name,
+                    "command": step.command,
+                    "payloads_hex": res.payloads_hex,
+                    "duration_ms": res.duration_ms,
+                }
+            )
+            if step.delay_after > 0:
+                await asyncio.sleep(step.delay_after)
+        return {"status": "ok", "scene": clean, "steps": results}
+
+    # --- Schedules ---
+    def save_schedule(self, sched_id: str, schedule: ScheduleEntry) -> tuple[str, ScheduleEntry]:
+        clean = validate_device_slug(sched_id)
+        if schedule.target_type == "scene":
+            if schedule.target.strip().lower() not in self._scenes:
+                raise UnknownDeviceError(f"Scene '{schedule.target}' not found.")
+        else:
+            resolved = self.get(schedule.target)
+            if (schedule.command or "") not in resolved.driver.metadata().commands:
+                raise ValueError(
+                    f"Device '{schedule.target}' does not support command '{schedule.command}'."
+                )
+        staged = dict(self._schedules)
+        staged[clean] = schedule
+        self._persist_snapshot(self._devices, schedules=staged)
+        self._schedules = staged
+        return clean, schedule
+
+    def remove_schedule(self, sched_id: str) -> None:
+        clean = sched_id.strip().lower()
+        if clean not in self._schedules:
+            raise UnknownDeviceError(f"Schedule '{clean}' not found.")
+        staged = dict(self._schedules)
+        del staged[clean]
+        self._persist_snapshot(self._devices, schedules=staged)
+        self._schedules = staged
+
+    def list_schedules(self) -> dict[str, ScheduleEntry]:
+        return {k: self._schedules[k] for k in sorted(self._schedules.keys())}
 
     def devices_using_driver(self, driver_id: str) -> list[str]:
         return sorted(name for name, entry in self._devices.items() if entry.driver == driver_id)

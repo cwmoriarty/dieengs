@@ -4,6 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0058b8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="DieEngs">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <title>DieEngs — Local Bluetooth Bridge</title>
   <style>
     :root {
@@ -925,6 +930,20 @@
         <div id="devices-container"></div>
       </section>
 
+      <section class="panel" aria-labelledby="automations-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="automations-heading">Scenes and schedules</h2>
+            <p class="section-sub">Run multi-device sequences in one tap or schedule automatic daily times locally on the bridge.</p>
+          </div>
+          <div class="footer-btn-group">
+            <button type="button" id="btn-new-scene" class="compact">New scene</button>
+            <button type="button" id="btn-new-schedule" class="compact">New schedule</button>
+          </div>
+        </div>
+        <div id="automations-container"></div>
+      </section>
+
       <section class="panel" aria-labelledby="nearby-heading">
         <div class="section-head">
           <div>
@@ -1078,6 +1097,24 @@
           </div>
         </div>
         <div id="gatt-results" role="status" aria-live="polite"></div>
+
+        <div class="field" style="margin-block-start: 0.75rem; margin-block-end: 0;">
+          <label for="studio-notify-uuid">Live notify listener (optional)</label>
+          <span id="studio-notify-hint" class="hint">Select a notify characteristic above or enter its UUID, then listen for 5 seconds to capture device responses</span>
+          <div class="input-with-toggle">
+            <input
+              type="text"
+              id="studio-notify-uuid"
+              name="notify_uuid"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="studio-notify-hint"
+            >
+            <button type="button" id="btn-listen-notify">Listen (5s)</button>
+          </div>
+          <div id="studio-notify-log" class="meta-row tabular" role="status" aria-live="polite"></div>
+        </div>
       </fieldset>
 
       <fieldset>
@@ -1194,6 +1231,35 @@
         </div>
       </fieldset>
 
+      <fieldset>
+        <legend>4. Optional visual slider command builder</legend>
+        <p class="hint">Add a brightness or position slider without writing template syntax. Leave blank to skip.</p>
+        <div class="cmd-row" style="margin-block-end: 0.5rem;">
+          <div class="field" style="margin-block-end: 0;">
+            <label for="slider-cmd-name">Slider command</label>
+            <input type="text" id="slider-cmd-name" placeholder="brightness" pattern="[a-z0-9][a-z0-9_\-]*" autocorrect="off" autocapitalize="none" spellcheck="false">
+          </div>
+          <div class="field" style="margin-block-end: 0;">
+            <label for="slider-prefix-hex">Prefix hex</label>
+            <input type="text" id="slider-prefix-hex" placeholder="7e0001" autocorrect="off" autocapitalize="none" spellcheck="false">
+          </div>
+          <div class="field" style="margin-block-end: 0;">
+            <label for="slider-suffix-hex">Suffix hex</label>
+            <input type="text" id="slider-suffix-hex" placeholder="00000000ef" autocorrect="off" autocapitalize="none" spellcheck="false">
+          </div>
+        </div>
+        <div class="cmd-row">
+          <div class="field" style="margin-block-end: 0;">
+            <label for="slider-min">Min value</label>
+            <input type="number" id="slider-min" value="0" min="0" max="255">
+          </div>
+          <div class="field" style="margin-block-end: 0;">
+            <label for="slider-max">Max value</label>
+            <input type="number" id="slider-max" value="100" min="1" max="255">
+          </div>
+        </div>
+      </fieldset>
+
       <div id="studio-custom-profiles-wrap" hidden>
         <fieldset>
           <legend>Saved custom profiles</legend>
@@ -1234,6 +1300,11 @@
     </div>
 
     <p id="integrate-localhost-note" class="hint" hidden>Note: you opened this page on localhost. Replace localhost with this server's LAN IP address when pasting into an iPhone or Apple Watch Shortcut.</p>
+
+    <div style="margin-block: 0.75rem 1rem;">
+      <button type="button" id="btn-create-webhook" class="primary compact">Create 1-URL Shortcut link (no header needed)</button>
+      <div id="integrate-webhooks-list" style="margin-block-start: 0.5rem;"></div>
+    </div>
 
     <div id="integrate-snippets" style="margin-block-start: 0.75rem;"></div>
     <div class="dialog-actions">
@@ -1300,6 +1371,80 @@
     </form>
   </dialog>
 
+  <!-- 6. Scene Builder Dialog -->
+  <dialog id="scene-dialog" closedby="any" aria-labelledby="scene-dialog-title">
+    <div class="dialog-head">
+      <h1 id="scene-dialog-title">New scene</h1>
+      <button type="button" class="compact" data-close-dialog="scene-dialog" aria-label="Close scene dialog">Close</button>
+    </div>
+    <p class="section-sub">Trigger multiple Bluetooth devices in sequence with one tap or schedule.</p>
+    <form id="scene-form" action="/scenes" method="POST" aria-labelledby="scene-dialog-title" style="margin-block-start: 1rem;">
+      <div class="field">
+        <label for="scene-label">Scene label <span aria-hidden="true">*</span></label>
+        <input type="text" id="scene-label" name="label" required maxlength="80" placeholder="Goodnight" autofocus>
+      </div>
+      <div class="field">
+        <label for="scene-name">Scene slug <span aria-hidden="true">*</span></label>
+        <span class="hint">Lowercase letters, numbers, underscores, or hyphens</span>
+        <input type="text" id="scene-name" name="name" required pattern="[a-z0-9][a-z0-9_\-]*" placeholder="goodnight" autocorrect="off" autocapitalize="none" spellcheck="false">
+      </div>
+      <div class="field">
+        <span class="group-label">Steps <span aria-hidden="true">*</span></span>
+        <ul id="scene-steps-list" class="cmd-list"></ul>
+        <div><button type="button" id="btn-add-scene-step" class="compact">Add step</button></div>
+      </div>
+      <div id="scene-dialog-alert" class="dialog-alert" role="alert" hidden></div>
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="scene-dialog">Cancel</button>
+        <button type="submit" class="primary" id="scene-submit-btn">Save scene</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 7. Schedule Builder Dialog -->
+  <dialog id="schedule-dialog" closedby="any" aria-labelledby="schedule-dialog-title">
+    <div class="dialog-head">
+      <h1 id="schedule-dialog-title">New schedule</h1>
+      <button type="button" class="compact" data-close-dialog="schedule-dialog" aria-label="Close schedule dialog">Close</button>
+    </div>
+    <p class="section-sub">Run a saved device command or scene automatically at a set local time.</p>
+    <form id="schedule-form" action="/schedules" method="POST" aria-labelledby="schedule-dialog-title" style="margin-block-start: 1rem;">
+      <div class="field">
+        <label for="sched-label">Label <span aria-hidden="true">*</span></label>
+        <input type="text" id="sched-label" name="label" required maxlength="80" placeholder="Open bedroom shades" autofocus>
+      </div>
+      <div class="field">
+        <label for="sched-time">Time (24-hour local) <span aria-hidden="true">*</span></label>
+        <input type="time" id="sched-time" name="time" required value="07:00">
+      </div>
+      <div class="field">
+        <label for="sched-target">Target device or scene <span aria-hidden="true">*</span></label>
+        <select id="sched-target" name="target" required></select>
+      </div>
+      <div class="field" id="sched-cmd-wrap">
+        <label for="sched-command">Command <span aria-hidden="true">*</span></label>
+        <select id="sched-command" name="command"></select>
+      </div>
+      <fieldset>
+        <legend>Repeat days</legend>
+        <div class="cmd-buttons" id="sched-days-group">
+          <label class="checkbox-row"><input type="checkbox" value="mon" checked><span>Mon</span></label>
+          <label class="checkbox-row"><input type="checkbox" value="tue" checked><span>Tue</span></label>
+          <label class="checkbox-row"><input type="checkbox" value="wed" checked><span>Wed</span></label>
+          <label class="checkbox-row"><input type="checkbox" value="thu" checked><span>Thu</span></label>
+          <label class="checkbox-row"><input type="checkbox" value="fri" checked><span>Fri</span></label>
+          <label class="checkbox-row"><input type="checkbox" value="sat" checked><span>Sat</span></label>
+          <label class="checkbox-row"><input type="checkbox" value="sun" checked><span>Sun</span></label>
+        </div>
+      </fieldset>
+      <div id="schedule-dialog-alert" class="dialog-alert" role="alert" hidden></div>
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="schedule-dialog">Cancel</button>
+        <button type="submit" class="primary" id="schedule-submit-btn">Save schedule</button>
+      </div>
+    </form>
+  </dialog>
+
   <script>
     (() => {
       "use strict";
@@ -1310,12 +1455,22 @@
         drivers: [],
         driverMap: new Map(),
         devices: {},
+        webhooks: {},
+        scenes: {},
+        schedules: {},
         scannedDevices: [],
         filterQuery: "",
         pendingRemoveName: "",
         setupEditMode: false,
         integrateContext: null,
       };
+
+      // Capture QR #token=... fragment into sessionStorage and strip it from the address bar
+      if (window.location.hash && window.location.hash.startsWith("#token=")) {
+        const rawTok = decodeURIComponent(window.location.hash.slice("#token=".length)).trim();
+        if (rawTok) sessionStorage.setItem(TOKEN_STORAGE_KEY, rawTok);
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
 
       const openModal = (dialogOrId) => {
         const dlg = typeof dialogOrId === "string" ? document.getElementById(dialogOrId) : dialogOrId;
@@ -1933,6 +2088,31 @@
           });
           apiBtn.addEventListener("click", () => openIntegrationDialog(name, entry, driverMeta));
 
+          const battBtn = el("button", {
+            type: "button",
+            className: "compact",
+            textContent: "Battery",
+          });
+          battBtn.addEventListener("click", async () => {
+            battBtn.disabled = true;
+            try {
+              const res = await apiFetch(`/devices/${encodeURIComponent(name)}/battery`);
+              const txt =
+                res.battery_pct !== null && res.battery_pct !== undefined
+                  ? `Battery ${res.battery_pct}% (${Math.round(res.duration_ms)} ms)`
+                  : "Battery service not reported by this device";
+              cardNoteEl.textContent = txt;
+              cardNoteEl.className = "card-live-note";
+              cardNoteEl.hidden = false;
+            } catch (err) {
+              cardNoteEl.textContent = err.message;
+              cardNoteEl.className = "card-live-note is-err";
+              cardNoteEl.hidden = false;
+            } finally {
+              battBtn.disabled = false;
+            }
+          });
+
           const editBtn = el("button", {
             type: "button",
             className: "compact",
@@ -1970,7 +2150,7 @@
             cardNoteEl,
             el("div", { className: "card-footer" }, [
               apiBtn,
-              el("div", { className: "footer-btn-group" }, [editBtn, delBtn]),
+              el("div", { className: "footer-btn-group" }, [battBtn, editBtn, delBtn]),
             ]),
           ]);
           grid.append(card);
@@ -2079,6 +2259,41 @@
         );
       };
 
+      const renderWebhooksForDevice = (deviceName) => {
+        const listWrap = document.getElementById("integrate-webhooks-list");
+        listWrap.replaceChildren();
+        const matching = Object.entries(state.webhooks).filter(([, wh]) => wh.device === deviceName);
+        if (matching.length === 0) return;
+        const list = el("ul", { className: "custom-drv-list" });
+        for (const [tok, wh] of matching) {
+          const hookUrl = `${window.location.origin}/hooks/${tok}`;
+          const copyBtn = el("button", { type: "button", className: "compact", textContent: "Copy URL" });
+          copyBtn.addEventListener("click", async () => {
+            const ok = await copyText(hookUrl);
+            copyBtn.textContent = ok ? "Copied" : "Copy failed";
+            setTimeout(() => { copyBtn.textContent = "Copy URL"; }, 1500);
+          });
+          const revBtn = el("button", { type: "button", className: "compact danger", textContent: "Revoke" });
+          revBtn.addEventListener("click", async () => {
+            revBtn.disabled = true;
+            try {
+              await apiFetch(`/webhooks/${encodeURIComponent(tok)}`, { method: "DELETE" });
+              await loadCoreData();
+              renderWebhooksForDevice(deviceName);
+            } catch (err) {
+              showBanner(err.message, "error");
+            }
+          });
+          list.append(
+            el("li", { className: "custom-drv-item" }, [
+              el("span", { textContent: `${wh.command} -> ${hookUrl}` }),
+              el("div", { className: "footer-btn-group" }, [copyBtn, revBtn]),
+            ])
+          );
+        }
+        listWrap.append(list);
+      };
+
       const openIntegrationDialog = (name, entry, driverMeta) => {
         state.integrateContext = { name, entry, driverMeta };
         document.getElementById("integrate-subtitle").textContent =
@@ -2093,9 +2308,34 @@
         for (const c of cmds) {
           cmdSelect.append(el("option", { value: c, textContent: c }));
         }
+        renderWebhooksForDevice(name);
         renderIntegrationSnippets();
         openModal("integrate-dialog");
       };
+
+      document.getElementById("btn-create-webhook").addEventListener("click", async () => {
+        const ctx = state.integrateContext;
+        if (!ctx) return;
+        const cmdName = document.getElementById("integrate-cmd-select").value;
+        const cmdDesc = ctx.driverMeta && ctx.driverMeta.commands ? ctx.driverMeta.commands[cmdName] : null;
+        const params = sampleParamsForCommand(cmdDesc) || {};
+        const btn = document.getElementById("btn-create-webhook");
+        btn.disabled = true;
+        try {
+          const res = await apiFetch("/webhooks", {
+            method: "POST",
+            body: JSON.stringify({ device: ctx.name, command: cmdName, params, label: `${ctx.name} ${cmdName}` }),
+          });
+          await loadCoreData();
+          renderWebhooksForDevice(ctx.name);
+          await copyText(`${window.location.origin}${res.path}`);
+          showBanner(`Created and copied 1-URL link for ${ctx.name}/${cmdName}`, "ok");
+        } catch (err) {
+          showBanner(err.message, "error");
+        } finally {
+          btn.disabled = false;
+        }
+      });
 
       document.getElementById("integrate-cmd-select").addEventListener("change", renderIntegrationSnippets);
 
@@ -2192,6 +2432,19 @@
             ? fp.product
             : item.name || fp.product;
 
+        const readingParts = [];
+        const r = item.readings || {};
+        if (r.temperature_c !== undefined) readingParts.push(`${r.temperature_c} °C`);
+        if (r.humidity_pct !== undefined) readingParts.push(`${r.humidity_pct}% RH`);
+        if (r.pressure_hpa !== undefined) readingParts.push(`${r.pressure_hpa} hPa`);
+        if (r.battery_pct !== undefined) readingParts.push(`${r.battery_pct}% battery`);
+        const readingEl =
+          readingParts.length > 0
+            ? el("p", { className: "meta-row tabular" }, [
+                el("span", { className: "tag ready", textContent: readingParts.join(" · ") }),
+              ])
+            : null;
+
         return el("li", { className: "card" }, [
           el("div", { className: "card-top" }, [
             el("div", {}, [
@@ -2204,6 +2457,7 @@
             ]),
             el("span", { className: tagClass, textContent: tagLabel }),
           ]),
+          readingEl,
           el("p", { className: "section-sub", textContent: fp.note || "" }),
           cardNote,
           actionRow.childElementCount > 0 ? actionRow : null,
@@ -2581,12 +2835,16 @@
           const info = await apiFetch(`/explore/${encodeURIComponent(mac)}`);
           out.replaceChildren();
           const writable = info.writable_characteristics || [];
+          const notifiable = info.notify_characteristics || [];
           const totalServices = (info.services || []).length;
+          if (notifiable.length > 0 && !document.getElementById("studio-notify-uuid").value) {
+            document.getElementById("studio-notify-uuid").value = notifiable[0].uuid;
+          }
           if (writable.length === 0) {
             out.append(
               el("p", {
                 className: "meta-row",
-                textContent: `Connected in ${Math.round(info.duration_ms)} ms across ${plural(totalServices, "GATT service")}, with 0 writable characteristics exposed.`,
+                textContent: `Connected in ${Math.round(info.duration_ms)} ms across ${plural(totalServices, "GATT service")}, with 0 writable characteristics and ${plural(notifiable.length, "notify characteristic")}.`,
               })
             );
             return;
@@ -2626,6 +2884,41 @@
         } finally {
           btn.disabled = false;
           btn.textContent = "Inspect GATT";
+        }
+      });
+
+      document.getElementById("btn-listen-notify").addEventListener("click", async () => {
+        const mac = document.getElementById("studio-mac").value.trim();
+        const notifyUuid = document.getElementById("studio-notify-uuid").value.trim();
+        const logEl = document.getElementById("studio-notify-log");
+        if (!mac || !notifyUuid) {
+          logEl.textContent = "Enter Bluetooth address and notify characteristic UUID first.";
+          return;
+        }
+        const btn = document.getElementById("btn-listen-notify");
+        btn.disabled = true;
+        logEl.textContent = "Listening for live notifications (5s)…";
+        try {
+          const res = await apiFetch(`/explore/${encodeURIComponent(mac)}/listen`, {
+            method: "POST",
+            body: JSON.stringify({
+              characteristic_uuid: notifyUuid,
+              duration: 5.0,
+              write_uuid: document.getElementById("studio-char-uuid").value.trim() || null,
+              write_payload_hex: document.getElementById("studio-test-hex").value.trim() || null,
+              response: document.getElementById("studio-response").checked,
+            }),
+          });
+          if (res.count === 0) {
+            logEl.textContent = `No notifications received in ${Math.round(res.duration_ms)} ms.`;
+          } else {
+            const pkts = res.packets.map((p) => `${p.offset_ms}ms: ${p.payload_hex}`).join(" | ");
+            logEl.textContent = `Captured ${plural(res.count, "packet")}: ${pkts}`;
+          }
+        } catch (err) {
+          logEl.textContent = `Listen error: ${err.message}`;
+        } finally {
+          btn.disabled = false;
         }
       });
 
@@ -2724,6 +3017,22 @@
             if (cName && cHex) {
               commands[cName] = { payload_hex: cHex };
             }
+          }
+
+          // Optional visual slider command builder -> templated hex YAML command
+          const sliderCmd = document.getElementById("slider-cmd-name").value.trim();
+          const sliderPrefix = normalizeHexString(document.getElementById("slider-prefix-hex").value);
+          const sliderSuffix = normalizeHexString(document.getElementById("slider-suffix-hex").value);
+          if (sliderCmd) {
+            const sMin = parseInt(document.getElementById("slider-min").value, 10) || 0;
+            const sMax = parseInt(document.getElementById("slider-max").value, 10) || 100;
+            commands[sliderCmd] = {
+              description: `Set ${sliderCmd} (${sMin}-${sMax})`,
+              template_hex: `${sliderPrefix}{${sliderCmd}:02x}${sliderSuffix}`,
+              params: {
+                [sliderCmd]: { type: "int", min: sMin, max: sMax, default: Math.round((sMin + sMax) / 2) },
+              },
+            };
           }
 
           const profileBody = {
@@ -2834,6 +3143,222 @@
         }
       });
 
+      // --- Scenes and Schedules UI ---
+      const renderAutomations = () => {
+        const wrap = document.getElementById("automations-container");
+        wrap.replaceChildren();
+        const sceneEntries = Object.entries(state.scenes);
+        const schedEntries = Object.entries(state.schedules);
+
+        if (sceneEntries.length === 0 && schedEntries.length === 0) {
+          wrap.append(
+            el("div", { className: "empty-box" }, [
+              el("p", {
+                textContent:
+                  "No scenes or schedules yet. Combine devices into a one-tap scene (such as Goodnight) or set a daily time schedule.",
+              }),
+            ])
+          );
+          return;
+        }
+
+        const grid = el("ul", { className: "card-grid" });
+        for (const [sName, scene] of sceneEntries) {
+          const runBtn = el("button", { type: "button", className: "primary compact", textContent: "Run scene" });
+          runBtn.addEventListener("click", async () => {
+            runBtn.disabled = true;
+            try {
+              const res = await apiFetch(`/scenes/${encodeURIComponent(sName)}/run`, { method: "POST" });
+              showBanner(`Ran scene ${scene.label || sName} (${plural(res.steps.length, "step")})`, "ok");
+            } catch (err) {
+              showBanner(err.message, "error");
+            } finally {
+              runBtn.disabled = false;
+            }
+          });
+          const delBtn = el("button", { type: "button", className: "compact danger", textContent: "Delete" });
+          delBtn.addEventListener("click", async () => {
+            await apiFetch(`/scenes/${encodeURIComponent(sName)}`, { method: "DELETE" });
+            await loadCoreData();
+          });
+          const summary = (scene.steps || []).map((st) => `${st.device}.${st.command}`).join(" -> ");
+          grid.append(
+            el("li", { className: "card" }, [
+              el("div", { className: "card-top" }, [
+                el("div", {}, [
+                  el("h3", { textContent: scene.label || sentenceCase(sName) }),
+                  el("p", { className: "meta-row", textContent: summary }),
+                ]),
+                el("span", { className: "tag", textContent: "Scene" }),
+              ]),
+              el("div", { className: "card-footer" }, [runBtn, delBtn]),
+            ])
+          );
+        }
+
+        for (const [sid, sched] of schedEntries) {
+          const delBtn = el("button", { type: "button", className: "compact danger", textContent: "Delete" });
+          delBtn.addEventListener("click", async () => {
+            await apiFetch(`/schedules/${encodeURIComponent(sid)}`, { method: "DELETE" });
+            await loadCoreData();
+          });
+          const targetDesc =
+            sched.target_type === "scene" ? `Scene: ${sched.target}` : `${sched.target} · ${sched.command}`;
+          grid.append(
+            el("li", { className: "card" }, [
+              el("div", { className: "card-top" }, [
+                el("div", {}, [
+                  el("h3", { textContent: sched.label || sentenceCase(sid) }),
+                  el("p", {
+                    className: "meta-row tabular",
+                    textContent: `${sched.time} (${(sched.days || []).join(", ")}) · ${targetDesc}`,
+                  }),
+                ]),
+                el("span", { className: sched.enabled ? "tag ready" : "tag", textContent: "Schedule" }),
+              ]),
+              el("div", { className: "card-footer" }, [el("span"), delBtn]),
+            ])
+          );
+        }
+        wrap.append(grid);
+      };
+
+      const addSceneStepRow = () => {
+        const list = document.getElementById("scene-steps-list");
+        const devNames = Object.keys(state.devices);
+        const devSel = el("select");
+        for (const dn of devNames) devSel.append(el("option", { value: dn, textContent: dn }));
+        const cmdSel = el("select");
+        const fillCmds = () => {
+          cmdSel.replaceChildren();
+          const entry = state.devices[devSel.value];
+          const drv = entry && state.driverMap.get(entry.driver);
+          for (const c of drv ? Object.keys(drv.commands) : []) {
+            cmdSel.append(el("option", { value: c, textContent: c }));
+          }
+        };
+        devSel.addEventListener("change", fillCmds);
+        fillCmds();
+        const rmBtn = el("button", { type: "button", className: "compact danger", textContent: "Remove" });
+        const row = el("li", { className: "cmd-row", "data-scene-step": "1" }, [devSel, cmdSel, rmBtn]);
+        rmBtn.addEventListener("click", () => {
+          if (list.querySelectorAll("[data-scene-step]").length > 1) row.remove();
+        });
+        list.append(row);
+      };
+
+      document.getElementById("btn-new-scene").addEventListener("click", () => {
+        if (Object.keys(state.devices).length === 0) {
+          showBanner("Add at least one device before creating a scene.", "error");
+          return;
+        }
+        setDialogAlert("scene-dialog-alert", "");
+        document.getElementById("scene-label").value = "";
+        document.getElementById("scene-name").value = "";
+        document.getElementById("scene-steps-list").replaceChildren();
+        addSceneStepRow();
+        openModal("scene-dialog");
+      });
+
+      document.getElementById("btn-add-scene-step").addEventListener("click", addSceneStepRow);
+
+      document.getElementById("scene-label").addEventListener("input", (e) => {
+        const slugInput = document.getElementById("scene-name");
+        if (!slugInput.dataset.edited) slugInput.value = slugify(e.target.value);
+      });
+      document.getElementById("scene-name").addEventListener("input", (e) => {
+        e.target.dataset.edited = "1";
+      });
+
+      document.getElementById("scene-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setDialogAlert("scene-dialog-alert", "");
+        const steps = [];
+        for (const r of document.querySelectorAll("#scene-steps-list [data-scene-step]")) {
+          const selects = r.querySelectorAll("select");
+          if (selects[0].value && selects[1].value) {
+            steps.push({ device: selects[0].value, command: selects[1].value });
+          }
+        }
+        try {
+          await apiFetch("/scenes", {
+            method: "POST",
+            body: JSON.stringify({
+              name: document.getElementById("scene-name").value.trim(),
+              label: document.getElementById("scene-label").value.trim(),
+              steps,
+            }),
+          });
+          document.getElementById("scene-dialog").close();
+          await loadCoreData();
+        } catch (err) {
+          setDialogAlert("scene-dialog-alert", err.message);
+        }
+      });
+
+      const populateScheduleCommands = () => {
+        const targetVal = document.getElementById("sched-target").value;
+        const cmdWrap = document.getElementById("sched-cmd-wrap");
+        const cmdSel = document.getElementById("sched-command");
+        cmdSel.replaceChildren();
+        if (targetVal.startsWith("scene:")) {
+          cmdWrap.hidden = true;
+          return;
+        }
+        cmdWrap.hidden = false;
+        const devName = targetVal.replace(/^device:/, "");
+        const entry = state.devices[devName];
+        const drv = entry && state.driverMap.get(entry.driver);
+        for (const c of drv ? Object.keys(drv.commands) : []) {
+          cmdSel.append(el("option", { value: c, textContent: c }));
+        }
+      };
+
+      document.getElementById("sched-target").addEventListener("change", populateScheduleCommands);
+
+      document.getElementById("btn-new-schedule").addEventListener("click", () => {
+        const devNames = Object.keys(state.devices);
+        const sceneNames = Object.keys(state.scenes);
+        if (devNames.length === 0 && sceneNames.length === 0) {
+          showBanner("Add at least one device or scene before creating a schedule.", "error");
+          return;
+        }
+        setDialogAlert("schedule-dialog-alert", "");
+        const targetSel = document.getElementById("sched-target");
+        targetSel.replaceChildren();
+        for (const dn of devNames) targetSel.append(el("option", { value: `device:${dn}`, textContent: `Device: ${dn}` }));
+        for (const sn of sceneNames) targetSel.append(el("option", { value: `scene:${sn}`, textContent: `Scene: ${sn}` }));
+        populateScheduleCommands();
+        openModal("schedule-dialog");
+      });
+
+      document.getElementById("schedule-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setDialogAlert("schedule-dialog-alert", "");
+        const label = document.getElementById("sched-label").value.trim();
+        const targetRaw = document.getElementById("sched-target").value;
+        const isScene = targetRaw.startsWith("scene:");
+        const days = [...document.querySelectorAll("#sched-days-group input:checked")].map((cb) => cb.value);
+        try {
+          await apiFetch("/schedules", {
+            method: "POST",
+            body: JSON.stringify({
+              id: slugify(label),
+              label,
+              time: document.getElementById("sched-time").value,
+              days,
+              target_type: isScene ? "scene" : "device",
+              target: targetRaw.replace(/^(device|scene):/, ""),
+              command: isScene ? null : document.getElementById("sched-command").value,
+            }),
+          });
+          document.getElementById("schedule-dialog").close();
+          await loadCoreData();
+        } catch (err) {
+          setDialogAlert("schedule-dialog-alert", err.message);
+        }
+      });
+
       // --- Initial Bootstrap ---
       const loadCoreData = async () => {
         try {
@@ -2846,23 +3371,32 @@
 
         if (state.health && state.health.auth_required && !getToken()) {
           renderDevices();
+          renderAutomations();
           setDialogAlert("auth-dialog-alert", "");
           openModal("auth-dialog");
           return;
         }
 
         try {
-          const [drvData, devData] = await Promise.all([
+          const [drvData, devData, whData, scData, shData] = await Promise.all([
             apiFetch("/drivers", {}, { suppressAuthModal: true }),
             apiFetch("/devices", {}, { suppressAuthModal: true }),
+            apiFetch("/webhooks", {}, { suppressAuthModal: true }),
+            apiFetch("/scenes", {}, { suppressAuthModal: true }),
+            apiFetch("/schedules", {}, { suppressAuthModal: true }),
           ]);
           state.drivers = drvData.drivers || [];
           state.driverMap = new Map(state.drivers.map((d) => [d.id, d]));
           state.devices = devData.devices || {};
+          state.webhooks = whData.webhooks || {};
+          state.scenes = scData.scenes || {};
+          state.schedules = shData.schedules || {};
           renderHealth();
           renderDevices();
+          renderAutomations();
         } catch (err) {
           renderDevices();
+          renderAutomations();
           if (state.health && state.health.auth_required) {
             setToken("");
             renderHealth();

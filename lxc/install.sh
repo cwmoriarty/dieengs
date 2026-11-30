@@ -43,11 +43,14 @@ export DEBIAN_FRONTEND=noninteractive
 if [[ "$UPDATE_ONLY" -eq 0 ]]; then
   echo "==> Installing base packages..."
   apt-get update -qq
-  PKGS=(ca-certificates curl git)
+  PKGS=(ca-certificates curl git avahi-daemon)
   if [[ ! -S /run/host-dbus/system_bus_socket ]]; then
     PKGS+=(bluez dbus)
   fi
   apt-get install -y -qq "${PKGS[@]}" >/dev/null
+  if systemctl list-unit-files avahi-daemon.service >/dev/null 2>&1; then
+    systemctl enable --now avahi-daemon || true
+  fi
   if systemctl list-unit-files bluetooth.service >/dev/null 2>&1 && [[ ! -S /run/host-dbus/system_bus_socket ]]; then
     systemctl enable --now bluetooth || true
   fi

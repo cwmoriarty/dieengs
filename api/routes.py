@@ -8,10 +8,11 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
+from core.automation import SceneEntry, ScheduleEntry, WebhookEntry
 from core.ble_manager import (
     BLEError,
     BLEQueueFullError,
@@ -19,6 +20,7 @@ from core.ble_manager import (
     BleExecutionOptions,
     inspect_ble_environment,
     normalize_mac,
+    parse_hex_payload,
 )
 from core.fingerprints import TOP_BLE_SIGNATURES, fingerprint_device, sort_scanned_devices
 from core.registry import (
@@ -28,6 +30,7 @@ from core.registry import (
     UnknownDeviceError,
     execute_raw_write,
 )
+from core.sensors import decode_passive_readings
 from drivers.base import (
     DriverLoadError,
     InvalidCommandParamsError,
@@ -58,6 +61,13 @@ _UI_SECURITY_HEADERS = {
         "form-action 'self'"
     ),
 }
+_PWA_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+    '<rect width="64" height="64" rx="16" fill="#0058b8"/>'
+    '<polyline points="20 20 44 44 32 56 32 8 44 20 20 44" '
+    'fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>'
+    "</svg>"
+)
 
 
 async def require_api_key(
@@ -83,11 +93,7 @@ async def require_api_key(
 
 
 async def verify_same_origin(request: Request) -> None:
-    """Block cross-origin browser CSRF/drive-by requests on mutating endpoints.
-
-    Non-browser HTTP clients (curl, Apple Shortcuts, Home Assistant) omit
-    Origin and Sec-Fetch-Site and continue unaffected.
-    """
+    """Block cross-origin browser CSRF/drive-by requests on mutating endpoints."""
     sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
     if sec_fetch_site == "cross-site":
         raise HTTPException(
@@ -124,6 +130,24 @@ class TestDeviceRequest(BaseModel):
     command: str | None = Field(default=None, description="Optional command name to test")
     params: dict[str, Any] | None = None
     adapter: str | None = None
+
+
+class ListenNotifyRequest(BaseModel):
+    """Subscribe to a GATT notify/indicate characteristic and capture live hex packets."""
+
+    characteristic_uuid: str
+    duration: float = Field(default=5.0, ge=0.2, le=15.0)
+    write_uuid: str | None = None
+    write_payload_hex: str | None = None
+    response: bool = False
+
+
+class SaveSceneRequest(SceneEntry):
+    name: str = Field(..., description="Scene slug (for example 'goodnight')")
+
+
+class SaveScheduleRequest(ScheduleEntry):
+    id: str = Field(..., description="Schedule slug (for example 'morning_shades')")
 
 
 class CommandResponse(BaseModel):
@@ -205,10 +229,39 @@ async def onboarding_ui() -> HTMLResponse:
     return HTMLResponse(_UI_HTML_PATH.read_text(encoding="utf-8"), headers=_UI_SECURITY_HEADERS)
 
 
+@router.get("/manifest.webmanifest", include_in_schema=False)
+async def pwa_manifest() -> JSONResponse:
+    return JSONResponse(
+        content={
+            "name": "DieEngs Bluetooth Bridge",
+            "short_name": "DieEngs",
+            "start_url": "/",
+            "display": "standalone",
+            "background_color": "#131416",
+            "theme_color": "#0058b8",
+            "icons": [
+                {
+                    "src": "/icon.svg",
+                    "sizes": "any",
+                    "type": "image/svg+xml",
+                    "purpose": "any maskable",
+                }
+            ],
+        },
+        media_type="application/manifest+json",
+    )
+
+
+@router.get("/icon.svg", include_in_schema=False)
+async def pwa_icon() -> Response:
+    return Response(content=_PWA_ICON_SVG, media_type="image/svg+xml")
+
+
 @router.get("/health")
 async def health(request: Request) -> dict[str, Any]:
     ble_manager = request.app.state.ble_manager
     mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
+    mdns = getattr(request.app.state, "mdns", None)
     settings = request.app.state.settings
     env_info = inspect_ble_environment()
     ready = bool(env_info["dbus_ready"] and env_info.get("adapter_present", True))
@@ -219,6 +272,7 @@ async def health(request: Request) -> dict[str, Any]:
         "auth_required": bool(getattr(settings, "api_key", None)),
         "queue_depth": ble_manager.queue_depth,
         "scanning": ble_manager.is_scanning,
+        "mdns_url": mdns.local_url if (mdns is not None and mdns.active) else None,
         "mqtt_enabled": mqtt_bridge is not None,
         "mqtt_connected": bool(mqtt_bridge.connected) if mqtt_bridge is not None else False,
         "mqtt_prefix": getattr(settings, "mqtt_prefix", "dieengs"),
@@ -325,6 +379,12 @@ async def save_device(body: SaveDeviceRequest, request: Request) -> dict[str, An
         )
     except Exception as exc:
         raise _map_execution_error(exc) from exc
+
+    mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
+    if mqtt_bridge is not None:
+        await mqtt_bridge.sync_device_discovery(
+            resolved.name, resolved.entry, resolved.driver.metadata()
+        )
     return {
         "status": "ok",
         "name": resolved.name,
@@ -339,10 +399,34 @@ async def save_device(body: SaveDeviceRequest, request: Request) -> dict[str, An
 )
 async def delete_device(device_name: str, request: Request) -> dict[str, Any]:
     try:
-        request.app.state.device_registry.remove_device(device_name)
+        resolved = request.app.state.device_registry.get(device_name)
+        removed = request.app.state.device_registry.remove_device(device_name)
     except Exception as exc:
         raise _map_execution_error(exc) from exc
+
+    mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
+    if mqtt_bridge is not None:
+        await mqtt_bridge.clear_device_discovery(
+            resolved.name, removed, resolved.driver.metadata()
+        )
     return {"status": "ok", "deleted": device_name}
+
+
+@router.get("/devices/{device_name}/battery", dependencies=[Depends(require_api_key)])
+async def read_device_battery(device_name: str, request: Request) -> dict[str, Any]:
+    try:
+        resolved = request.app.state.device_registry.get(device_name)
+        options = BleExecutionOptions(
+            adapter=resolved.entry.adapter,
+            connect_timeout=resolved.entry.connect_timeout,
+            retries=resolved.entry.retries,
+        )
+        res = await request.app.state.ble_manager.read_battery(
+            resolved.entry.mac, options=options
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {"status": "ok", "device": resolved.name, **res}
 
 
 @router.get("/scan", dependencies=[Depends(require_api_key)])
@@ -358,18 +442,25 @@ async def scan_ble(
 
     driver_registry = request.app.state.driver_registry
     existing_map = request.app.state.device_registry.mac_to_name_map()
-    enriched = [
-        {
-            "mac": dev.mac,
-            "name": dev.name,
-            "rssi": dev.rssi,
-            "service_uuids": dev.service_uuids,
-            "manufacturer_ids": dev.manufacturer_ids,
-            "service_data": dev.service_data,
-            "fingerprint": fingerprint_device(dev, driver_registry, existing_map),
-        }
-        for dev in result.devices
-    ]
+    mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
+
+    enriched: list[dict[str, Any]] = []
+    for dev in result.devices:
+        readings = decode_passive_readings(dev)
+        if readings and mqtt_bridge is not None:
+            await mqtt_bridge.publish_sensor_readings(dev.mac, readings)
+        enriched.append(
+            {
+                "mac": dev.mac,
+                "name": dev.name,
+                "rssi": dev.rssi,
+                "service_uuids": dev.service_uuids,
+                "manufacturer_ids": dev.manufacturer_ids,
+                "service_data": dev.service_data,
+                "readings": readings,
+                "fingerprint": fingerprint_device(dev, driver_registry, existing_map),
+            }
+        )
     sorted_devices = sort_scanned_devices(enriched)
     return {
         "count": len(sorted_devices),
@@ -384,6 +475,186 @@ async def explore_device_gatt(mac: str, request: Request) -> dict[str, Any]:
         return await request.app.state.ble_manager.inspect_gatt(mac)
     except Exception as exc:
         raise _map_execution_error(exc) from exc
+
+
+@router.post(
+    "/explore/{mac}/listen",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def listen_device_notifications(
+    mac: str,
+    body: ListenNotifyRequest,
+    request: Request,
+) -> dict[str, Any]:
+    try:
+        probe_bytes = parse_hex_payload(body.write_payload_hex) if body.write_payload_hex else None
+        return await request.app.state.ble_manager.listen_notifications(
+            mac,
+            body.characteristic_uuid,
+            duration=body.duration,
+            write_uuid=body.write_uuid,
+            write_payload=probe_bytes,
+            response=body.response,
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+
+
+# --- Scoped Action Webhooks (1-URL Apple Shortcuts / NFC / Watch) ---
+@router.get("/webhooks", dependencies=[Depends(require_api_key)])
+async def list_webhooks(request: Request) -> dict[str, Any]:
+    hooks = request.app.state.device_registry.list_webhooks()
+    return {
+        "webhooks": {
+            tok: {"path": f"/hooks/{tok}", **entry.model_dump()}
+            for tok, entry in hooks.items()
+        }
+    }
+
+
+@router.post(
+    "/webhooks",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def create_webhook(body: WebhookEntry, request: Request) -> dict[str, Any]:
+    try:
+        token, entry = request.app.state.device_registry.create_webhook(body)
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {
+        "status": "ok",
+        "token": token,
+        "path": f"/hooks/{token}",
+        "webhook": entry.model_dump(),
+    }
+
+
+@router.delete(
+    "/webhooks/{token}",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def delete_webhook(token: str, request: Request) -> dict[str, Any]:
+    try:
+        request.app.state.device_registry.remove_webhook(token)
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {"status": "ok", "deleted": token}
+
+
+@router.post(
+    "/hooks/{token}",
+    response_model=CommandResponse,
+    dependencies=[Depends(verify_same_origin)],
+)
+async def trigger_scoped_webhook(token: str, request: Request) -> CommandResponse:
+    try:
+        hook = request.app.state.device_registry.get_webhook(token)
+        resolved, result = await request.app.state.device_registry.trigger(
+            request.app.state.ble_manager,
+            hook.device,
+            hook.command,
+            hook.params or None,
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return CommandResponse(
+        mac=result.mac,
+        device=resolved.name,
+        driver=resolved.entry.driver,
+        command=hook.command,
+        payloads_hex=result.payloads_hex,
+        steps_executed=result.steps_executed,
+        attempts=result.attempts,
+        duration_ms=result.duration_ms,
+    )
+
+
+# --- Scenes & Schedules ---
+@router.get("/scenes", dependencies=[Depends(require_api_key)])
+async def list_scenes(request: Request) -> dict[str, Any]:
+    scenes = request.app.state.device_registry.list_scenes()
+    return {"scenes": {k: v.model_dump() for k, v in scenes.items()}}
+
+
+@router.post(
+    "/scenes",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def save_scene(body: SaveSceneRequest, request: Request) -> dict[str, Any]:
+    try:
+        name, scene = request.app.state.device_registry.save_scene(
+            body.name, SceneEntry(label=body.label, steps=body.steps)
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {"status": "ok", "name": name, "scene": scene.model_dump()}
+
+
+@router.delete(
+    "/scenes/{scene_name}",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def delete_scene(scene_name: str, request: Request) -> dict[str, Any]:
+    try:
+        request.app.state.device_registry.remove_scene(scene_name)
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {"status": "ok", "deleted": scene_name}
+
+
+@router.post(
+    "/scenes/{scene_name}/run",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def run_scene(scene_name: str, request: Request) -> dict[str, Any]:
+    try:
+        return await request.app.state.device_registry.run_scene(
+            request.app.state.ble_manager, scene_name
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+
+
+@router.get("/schedules", dependencies=[Depends(require_api_key)])
+async def list_schedules(request: Request) -> dict[str, Any]:
+    schedules = request.app.state.device_registry.list_schedules()
+    return {"schedules": {k: v.model_dump() for k, v in schedules.items()}}
+
+
+@router.post(
+    "/schedules",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def save_schedule(body: SaveScheduleRequest, request: Request) -> dict[str, Any]:
+    try:
+        sid, sched = request.app.state.device_registry.save_schedule(
+            body.id,
+            ScheduleEntry(
+                label=body.label,
+                time=body.time,
+                days=body.days,
+                target_type=body.target_type,
+                target=body.target,
+                command=body.command,
+                params=body.params,
+                enabled=body.enabled,
+            ),
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {"status": "ok", "id": sid, "schedule": sched.model_dump()}
+
+
+@router.delete(
+    "/schedules/{schedule_id}",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def delete_schedule(schedule_id: str, request: Request) -> dict[str, Any]:
+    try:
+        request.app.state.device_registry.remove_schedule(schedule_id)
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {"status": "ok", "deleted": schedule_id}
 
 
 @router.post(

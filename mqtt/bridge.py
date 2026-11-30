@@ -10,7 +10,8 @@ from pydantic import ValidationError
 
 from config import Settings
 from core.ble_manager import BLEManager
-from core.registry import DeviceRegistry, RawWriteRequest, execute_raw_write
+from core.registry import DeviceEntry, DeviceRegistry, RawWriteRequest, execute_raw_write
+from drivers.base import DriverMetadata
 
 try:
     import aiomqtt
@@ -20,8 +21,81 @@ except ImportError:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 
+def build_ha_discovery_messages(
+    prefix: str,
+    ha_prefix: str,
+    device_name: str,
+    entry: DeviceEntry,
+    driver_meta: DriverMetadata,
+) -> list[tuple[str, dict[str, Any]]]:
+    """Generate Home Assistant MQTT Discovery payloads for a registered BLE device."""
+    cmds = set(driver_meta.commands.keys())
+    cmd_topic = f"{prefix}/{device_name}/set"
+    avail_topic = f"{prefix}/status"
+    friendly = entry.description.strip() or device_name.replace("_", " ").title()
+    device_block = {
+        "identifiers": [f"dieengs_{device_name}", entry.mac.replace(":", "").lower()],
+        "name": friendly,
+        "manufacturer": driver_meta.vendor,
+        "model": driver_meta.model,
+        "via_device": "dieengs_bridge",
+    }
+
+    messages: list[tuple[str, dict[str, Any]]] = []
+    if {"open", "close"} <= cmds:
+        stop_cmd = "stop" if "stop" in cmds else ("pause" if "pause" in cmds else None)
+        cfg: dict[str, Any] = {
+            "name": friendly,
+            "unique_id": f"dieengs_{device_name}_cover",
+            "command_topic": cmd_topic,
+            "payload_open": "open",
+            "payload_close": "close",
+            "availability_topic": avail_topic,
+            "device": device_block,
+        }
+        if stop_cmd:
+            cfg["payload_stop"] = stop_cmd
+        if "position" in cmds:
+            cfg["set_position_topic"] = cmd_topic
+            cfg["set_position_template"] = '{"command":"position","params":{"position":{{ position }}}}'
+        messages.append((f"{ha_prefix}/cover/dieengs_{device_name}/config", cfg))
+    elif {"on", "off"} <= cmds and ("brightness" in cmds or "color" in cmds):
+        cfg = {
+            "name": friendly,
+            "unique_id": f"dieengs_{device_name}_light",
+            "command_topic": cmd_topic,
+            "payload_on": "on",
+            "payload_off": "off",
+            "availability_topic": avail_topic,
+            "device": device_block,
+        }
+        if "brightness" in cmds:
+            b_param = driver_meta.commands["brightness"].params.get("brightness")
+            cfg["brightness_command_topic"] = cmd_topic
+            cfg["brightness_scale"] = int(b_param.max) if (b_param and b_param.max) else 100
+            cfg["brightness_command_template"] = (
+                '{"command":"brightness","params":{"brightness":{{ value }}}}'
+            )
+        messages.append((f"{ha_prefix}/light/dieengs_{device_name}/config", cfg))
+    else:
+        for cmd_name in sorted(driver_meta.commands.keys()):
+            if driver_meta.commands[cmd_name].params:
+                continue
+            cfg = {
+                "name": f"{friendly} {cmd_name.replace('_', ' ').title()}",
+                "unique_id": f"dieengs_{device_name}_{cmd_name}",
+                "command_topic": cmd_topic,
+                "payload_press": cmd_name,
+                "availability_topic": avail_topic,
+                "device": device_block,
+            }
+            messages.append((f"{ha_prefix}/button/dieengs_{device_name}_{cmd_name}/config", cfg))
+
+    return messages
+
+
 class MQTTBridge:
-    """Async MQTT subscriber and publisher for BLE device control."""
+    """Async MQTT subscriber, publisher, and Home Assistant auto-discovery bridge."""
 
     def __init__(
         self,
@@ -33,9 +107,11 @@ class MQTTBridge:
         self.ble_manager = ble_manager
         self.device_registry = device_registry
         self.prefix = settings.mqtt_prefix.strip("/") or "dieengs"
+        self.ha_prefix = settings.ha_discovery_prefix.strip("/") or "homeassistant"
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._connected = False
+        self._client: Any | None = None
 
     @property
     def connected(self) -> bool:
@@ -60,6 +136,67 @@ class MQTTBridge:
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
         self._connected = False
+        self._client = None
+
+    async def sync_device_discovery(
+        self,
+        device_name: str,
+        entry: DeviceEntry,
+        driver_meta: DriverMetadata,
+    ) -> None:
+        """Publish retained Home Assistant MQTT Discovery configs if connected."""
+        client = self._client
+        if client is None or not self._connected:
+            return
+        for topic, cfg in build_ha_discovery_messages(
+            self.prefix, self.ha_prefix, device_name, entry, driver_meta
+        ):
+            try:
+                await client.publish(topic, payload=json.dumps(cfg), qos=1, retain=True)
+            except Exception as exc:
+                logger.debug("HA discovery publish skipped for %s: %s", topic, exc)
+
+    async def clear_device_discovery(
+        self,
+        device_name: str,
+        entry: DeviceEntry,
+        driver_meta: DriverMetadata,
+    ) -> None:
+        """Clear retained Home Assistant discovery entries when a device is removed."""
+        client = self._client
+        if client is None or not self._connected:
+            return
+        for topic, _ in build_ha_discovery_messages(
+            self.prefix, self.ha_prefix, device_name, entry, driver_meta
+        ):
+            try:
+                await client.publish(topic, payload="", qos=1, retain=True)
+            except Exception as exc:
+                logger.debug("HA discovery clear skipped for %s: %s", topic, exc)
+
+    async def publish_sensor_readings(self, mac: str, readings: dict[str, Any]) -> None:
+        """Publish decoded passive BLE sensor telemetry to MQTT if connected."""
+        client = self._client
+        if client is None or not self._connected or not readings:
+            return
+        slug = mac.replace(":", "").lower()
+        try:
+            await client.publish(
+                f"{self.prefix}/sensors/{slug}",
+                payload=json.dumps({"mac": mac, **readings}),
+                qos=0,
+                retain=True,
+            )
+        except Exception as exc:
+            logger.debug("MQTT sensor publish skipped for %s: %s", mac, exc)
+
+    async def _publish_all_discovery(self) -> None:
+        for name in self.device_registry.list_devices():
+            try:
+                resolved = self.device_registry.get(name)
+                await self.sync_device_discovery(name, resolved.entry, resolved.driver.metadata())
+            except Exception as exc:
+                logger.debug("Skipping HA discovery for %s: %s", name, exc)
 
     async def _run_loop(self) -> None:
         if aiomqtt is None or not self.settings.mqtt_host:
@@ -83,6 +220,7 @@ class MQTTBridge:
                     tls_context=tls_ctx,
                     will=will,
                 ) as client:
+                    self._client = client
                     self._connected = True
                     backoff = 1.0
                     await client.publish(
@@ -92,6 +230,7 @@ class MQTTBridge:
                         retain=True,
                     )
                     await client.subscribe(f"{self.prefix}/+/set")
+                    await self._publish_all_discovery()
                     logger.info(
                         "Connected to MQTT broker %s:%d (prefix=%s)",
                         self.settings.mqtt_host,
@@ -136,11 +275,14 @@ class MQTTBridge:
                                 )
                             except Exception:
                                 logger.debug("Could not publish MQTT offline status during shutdown.")
+                        self._client = None
             except asyncio.CancelledError:
                 self._connected = False
+                self._client = None
                 break
             except Exception as exc:
                 self._connected = False
+                self._client = None
                 logger.warning("MQTT connection error (%s); reconnecting in %.1fs", exc, backoff)
                 await self._wait_backoff(backoff)
                 backoff = min(backoff * 2, 30.0)

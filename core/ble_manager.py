@@ -252,6 +252,7 @@ class DiscoveredDevice:
     service_uuids: list[str]
     manufacturer_ids: list[int]
     service_data: dict[str, str] = field(default_factory=dict)
+    manufacturer_data: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -307,6 +308,12 @@ def _record_device(
         except ValueError:
             service_uuids.append(str(u).lower())
     mfg_raw = getattr(adv_data, "manufacturer_data", None) or {}
+    mfg_data: dict[int, str] = {}
+    for raw_k, raw_v in mfg_raw.items():
+        if isinstance(raw_v, (bytes, bytearray)):
+            mfg_data[int(raw_k)] = bytes(raw_v).hex()
+        elif isinstance(raw_v, str):
+            mfg_data[int(raw_k)] = raw_v.lower()
     service_data = _normalize_service_data(getattr(adv_data, "service_data", None))
     prev = discovered.get(normalized)
     if prev is not None:
@@ -315,6 +322,9 @@ def _record_device(
         merged_sd = dict(prev.service_data)
         merged_sd.update(service_data)
         service_data = merged_sd
+        merged_mfg = dict(prev.manufacturer_data)
+        merged_mfg.update(mfg_data)
+        mfg_data = merged_mfg
         mfg_ids = sorted(set(prev.manufacturer_ids) | {int(k) for k in mfg_raw.keys()})
     else:
         mfg_ids = sorted(int(k) for k in mfg_raw.keys())
@@ -325,6 +335,7 @@ def _record_device(
         service_uuids=service_uuids,
         manufacturer_ids=mfg_ids,
         service_data=service_data,
+        manufacturer_data=mfg_data,
     )
 
 
@@ -506,21 +517,26 @@ class BLEManager:
         async def _inspect(client: Any, attempt: int, started: float) -> dict[str, Any]:
             services_out: list[dict[str, Any]] = []
             writable_chars: list[dict[str, Any]] = []
+            notify_chars: list[dict[str, Any]] = []
             for svc in getattr(client, "services", []) or []:
                 chars_out: list[dict[str, Any]] = []
                 for ch in getattr(svc, "characteristics", []) or []:
                     props = sorted(str(p) for p in (getattr(ch, "properties", []) or []))
                     writable = "write" in props or "write-without-response" in props
+                    notifiable = "notify" in props or "indicate" in props
                     char_info = {
                         "uuid": str(ch.uuid),
                         "service_uuid": str(svc.uuid),
                         "description": getattr(ch, "description", "") or "",
                         "properties": props,
                         "writable": writable,
+                        "notifiable": notifiable,
                         "write_with_response": "write" in props and "write-without-response" not in props,
                     }
                     if writable:
                         writable_chars.append(char_info)
+                    if notifiable:
+                        notify_chars.append(char_info)
                     chars_out.append(char_info)
                 services_out.append(
                     {
@@ -534,7 +550,9 @@ class BLEManager:
                 "mac": normalized_mac,
                 "services": services_out,
                 "writable_characteristics": writable_chars,
+                "notify_characteristics": notify_chars,
                 "writable_count": len(writable_chars),
+                "notify_count": len(notify_chars),
                 "attempts": attempt,
                 "duration_ms": duration_ms,
             }
@@ -543,6 +561,97 @@ class BLEManager:
             priority=0,
             is_write=True,
             runner=lambda: self._execute_with_retries(normalized_mac, _inspect, options),
+        )
+
+    async def read_battery(
+        self,
+        mac: str,
+        *,
+        options: BleExecutionOptions | None = None,
+    ) -> dict[str, Any]:
+        """Read standard GATT Battery Level (0x2A19) through the serialized queue."""
+        normalized_mac = normalize_mac(mac)
+        battery_uuid = normalize_uuid("2a19")
+
+        async def _read(client: Any, attempt: int, started: float) -> dict[str, Any]:
+            raw = await asyncio.wait_for(
+                client.read_gatt_char(battery_uuid),
+                timeout=self.write_timeout,
+            )
+            level = int(raw[0]) if raw else None
+            duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
+            return {
+                "mac": normalized_mac,
+                "battery_pct": level if (level is not None and 0 <= level <= 100) else None,
+                "attempts": attempt,
+                "duration_ms": duration_ms,
+            }
+
+        return await self._enqueue(
+            priority=0,
+            is_write=True,
+            runner=lambda: self._execute_with_retries(normalized_mac, _read, options),
+        )
+
+    async def listen_notifications(
+        self,
+        mac: str,
+        characteristic_uuid: str,
+        *,
+        duration: float = 5.0,
+        write_uuid: str | None = None,
+        write_payload: bytes | None = None,
+        response: bool = False,
+        options: BleExecutionOptions | None = None,
+    ) -> dict[str, Any]:
+        """Subscribe to a GATT notify/indicate characteristic and capture live packets."""
+        normalized_mac = normalize_mac(mac)
+        notify_uuid = normalize_uuid(characteristic_uuid)
+        probe_uuid = normalize_uuid(write_uuid) if write_uuid else None
+        listen_s = max(0.2, min(float(duration), 15.0))
+
+        async def _listen(client: Any, attempt: int, started: float) -> dict[str, Any]:
+            packets: list[dict[str, Any]] = []
+
+            def _on_notify(_sender: Any, data: bytearray) -> None:
+                packets.append(
+                    {
+                        "offset_ms": round((time.perf_counter() - started) * _MS_PER_SECOND, 1),
+                        "payload_hex": bytes(data).hex(),
+                    }
+                )
+
+            await asyncio.wait_for(
+                client.start_notify(notify_uuid, _on_notify),
+                timeout=self.write_timeout,
+            )
+            try:
+                if probe_uuid and write_payload:
+                    await asyncio.wait_for(
+                        client.write_gatt_char(probe_uuid, write_payload, response=response),
+                        timeout=self.write_timeout,
+                    )
+                await asyncio.sleep(listen_s)
+            finally:
+                try:
+                    await asyncio.wait_for(client.stop_notify(notify_uuid), timeout=2.0)
+                except (BleakError, TimeoutError, OSError):
+                    logger.debug("stop_notify cleanup skipped for %s", normalized_mac)
+
+            duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
+            return {
+                "mac": normalized_mac,
+                "characteristic_uuid": notify_uuid,
+                "packets": packets,
+                "count": len(packets),
+                "attempts": attempt,
+                "duration_ms": duration_ms,
+            }
+
+        return await self._enqueue(
+            priority=0,
+            is_write=True,
+            runner=lambda: self._execute_with_retries(normalized_mac, _listen, options),
         )
 
     async def scan(

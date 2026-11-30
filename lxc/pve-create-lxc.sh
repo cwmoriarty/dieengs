@@ -63,29 +63,6 @@ if ! bluetoothctl list 2>/dev/null | grep -q "Controller"; then
   echo "warning: no Bluetooth controller reported by 'bluetoothctl list' yet. Plug in your USB Bluetooth adapter and verify with 'bluetoothctl list'." >&2
 fi
 
-if [[ "$UNPRIVILEGED" -eq 1 ]]; then
-  HOST_LXC_UID="$(awk -F: '$1=="root" {print $2; exit}' /etc/subuid 2>/dev/null || true)"
-  HOST_LXC_UID="${HOST_LXC_UID:-100000}"
-  echo "==> Installing D-Bus policy for unprivileged LXC root (host UID $HOST_LXC_UID)..."
-  cat >/etc/dbus-1/system.d/dieengs-lxc.conf <<EOF
-<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <policy user="${HOST_LXC_UID}">
-    <allow send_destination="org.bluez"/>
-    <allow receive_sender="org.bluez"/>
-    <allow send_interface="org.bluez.AdvertisementMonitor1"/>
-    <allow send_interface="org.bluez.Agent1"/>
-    <allow send_interface="org.bluez.GattCharacteristic1"/>
-    <allow send_interface="org.bluez.GattDescriptor1"/>
-    <allow send_interface="org.freedesktop.DBus.ObjectManager"/>
-    <allow send_interface="org.freedesktop.DBus.Properties"/>
-  </policy>
-</busconfig>
-EOF
-  systemctl reload dbus || true
-fi
-
 echo "==> Locating Debian 12 LXC template on storage '$TEMPLATE_STORAGE'..."
 pveam update >/dev/null
 TEMPLATE_NAME="$(pveam available --section system | awk '/debian-12-standard/ {print $2}' | sort -V | tail -n1)"
@@ -153,12 +130,101 @@ else
   pct exec "$CTID" -- bash /opt/dieengs/lxc/install.sh
 fi
 
+if [[ "$UNPRIVILEGED" -eq 1 ]]; then
+  SUBUID_BASE="$(awk -F: '$1=="root" {print $2; exit}' /etc/subuid 2>/dev/null || true)"
+  SUBUID_BASE="${SUBUID_BASE:-100000}"
+  SERVICE_USER="$(pct exec "$CTID" -- systemctl show -p User --value dieengs 2>/dev/null | tr -d '[:space:]' || true)"
+  if [[ -n "$SERVICE_USER" ]]; then
+    SERVICE_UID="$(pct exec "$CTID" -- id -u "$SERVICE_USER" 2>/dev/null | tr -d '[:space:]' || echo 0)"
+  else
+    SERVICE_UID="0"
+  fi
+  if [[ ! "$SERVICE_UID" =~ ^[0-9]+$ ]]; then
+    SERVICE_UID="0"
+  fi
+  HOST_LXC_UID=$(( SUBUID_BASE + SERVICE_UID ))
+
+  HOST_DBUS_USER="$(getent passwd "$HOST_LXC_UID" | cut -d: -f1 || true)"
+  if [[ -z "$HOST_DBUS_USER" ]]; then
+    HOST_DBUS_USER="dieengs-lxc-${CTID}"
+    echo "==> Creating host nologin user '${HOST_DBUS_USER}' (UID ${HOST_LXC_UID}) for D-Bus EXTERNAL auth..."
+    useradd --system --uid "$HOST_LXC_UID" --no-create-home --shell /usr/sbin/nologin "$HOST_DBUS_USER"
+  fi
+
+  echo "==> Installing D-Bus policy for host user '${HOST_DBUS_USER}' (UID ${HOST_LXC_UID})..."
+  cat >/etc/dbus-1/system.d/dieengs-lxc.conf <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <policy user="${HOST_DBUS_USER}">
+    <allow send_destination="org.bluez"/>
+    <allow receive_sender="org.bluez"/>
+    <allow send_interface="org.bluez.AdvertisementMonitor1"/>
+    <allow send_interface="org.bluez.Agent1"/>
+    <allow send_interface="org.bluez.GattCharacteristic1"/>
+    <allow send_interface="org.bluez.GattDescriptor1"/>
+    <allow send_interface="org.freedesktop.DBus.ObjectManager"/>
+    <allow send_interface="org.freedesktop.DBus.Properties"/>
+  </policy>
+</busconfig>
+EOF
+  systemctl reload dbus || true
+  pct exec "$CTID" -- systemctl restart dieengs.service || true
+fi
+
 LXC_IP="$(pct exec "$CTID" -- hostname -I 2>/dev/null | awk '{print $1}' || true)"
+EFFECTIVE_API_KEY="$API_KEY"
+if [[ -z "$EFFECTIVE_API_KEY" ]]; then
+  EFFECTIVE_API_KEY="$(pct exec "$CTID" -- awk -F= '/^DIEENGS_API_KEY=/ {sub(/^[^=]*=/, ""); print}' /etc/dieengs/dieengs.env 2>/dev/null | tail -n1 | tr -d '\r' || true)"
+fi
+
 echo ""
+echo "========================================================================"
 echo "DieEngs LXC $CTID is ready."
+echo "========================================================================"
 echo "  Config inside LXC: /etc/dieengs/devices.yaml"
 echo "  Env inside LXC:    /etc/dieengs/dieengs.env"
+
 if [[ -n "$LXC_IP" ]]; then
-  echo "  Browser setup UI:  http://${LXC_IP}:8000"
-  echo "  Health check:      curl http://${LXC_IP}:8000/health"
+  BASE_URL="http://${LXC_IP}:8000"
+  echo "  Browser setup UI:  ${BASE_URL}"
+  echo "  mDNS address:      http://${CT_HOSTNAME}.local:8000"
+  echo ""
+  echo "Scan this QR code on your phone to open the DieEngs dashboard:"
+  if [[ -n "$EFFECTIVE_API_KEY" ]]; then
+    pct exec "$CTID" -- dieengs qr --url "${BASE_URL}" --include-token || true
+  else
+    pct exec "$CTID" -- dieengs qr --url "${BASE_URL}" || true
+  fi
+  echo ""
+  echo "Onboarding commands (copy and paste):"
+  echo ""
+  echo "  1) Check adapter health:"
+  echo "     curl -sS ${BASE_URL}/health"
+  echo ""
+  if [[ -n "$EFFECTIVE_API_KEY" ]]; then
+    AUTH_HEADER="-H \"Authorization: Bearer ${EFFECTIVE_API_KEY}\""
+    echo "  2) Scan and auto-fingerprint nearby BLE devices:"
+    echo "     curl -sS ${AUTH_HEADER} \"${BASE_URL}/scan?timeout=5\""
+    echo ""
+    echo "  3) Save a discovered device (replace MAC and driver from scan output):"
+    echo "     curl -sS -X POST ${BASE_URL}/devices \\"
+    echo "       ${AUTH_HEADER} \\"
+    echo "       -H \"Content-Type: application/json\" \\"
+    echo "       -d '{\"name\":\"front_door_buzzer\",\"mac\":\"AA:BB:CC:DD:EE:FF\",\"driver\":\"switchbot_bot\"}'"
+    echo ""
+    echo "  4) Trigger your device:"
+    echo "     curl -sS -X POST ${AUTH_HEADER} ${BASE_URL}/devices/front_door_buzzer/press"
+  else
+    echo "  2) Scan and auto-fingerprint nearby BLE devices:"
+    echo "     curl -sS \"${BASE_URL}/scan?timeout=5\""
+    echo ""
+    echo "  3) Save a discovered device (replace MAC and driver from scan output):"
+    echo "     curl -sS -X POST ${BASE_URL}/devices \\"
+    echo "       -H \"Content-Type: application/json\" \\"
+    echo "       -d '{\"name\":\"front_door_buzzer\",\"mac\":\"AA:BB:CC:DD:EE:FF\",\"driver\":\"switchbot_bot\"}'"
+    echo ""
+    echo "  4) Trigger your device:"
+    echo "     curl -sS -X POST ${BASE_URL}/devices/front_door_buzzer/press"
+  fi
 fi

@@ -9,7 +9,9 @@ from fastapi import FastAPI
 
 from api.routes import router
 from config import Settings
+from core.automation import ScheduleRunner
 from core.ble_manager import BLEManager
+from core.mdns import MDNSAdvertiser
 from core.registry import DeviceRegistry
 from drivers.loader import load_driver_registry
 from mqtt.bridge import MQTTBridge
@@ -20,7 +22,7 @@ def create_app(
     *,
     ble_manager: BLEManager | None = None,
 ) -> FastAPI:
-    """Build the FastAPI application, BLE queue, driver registry, and optional MQTT bridge."""
+    """Build the FastAPI application, BLE queue, driver registry, scheduler, mDNS, and MQTT bridge."""
     cfg = settings or Settings.from_env()
     logging.basicConfig(
         level=getattr(logging, cfg.log_level, logging.INFO),
@@ -47,10 +49,19 @@ def create_app(
         if (cfg.mqtt_enabled and cfg.mqtt_host)
         else None
     )
+    scheduler = ScheduleRunner(ble, device_registry)
+    mdns = (
+        MDNSAdvertiser(port=cfg.port, hostname=cfg.mdns_hostname)
+        if cfg.mdns_enabled
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await ble.start()
+        await scheduler.start()
+        if mdns is not None:
+            await mdns.start()
         if mqtt_bridge is not None:
             await mqtt_bridge.start()
         try:
@@ -58,6 +69,9 @@ def create_app(
         finally:
             if mqtt_bridge is not None:
                 await mqtt_bridge.stop()
+            if mdns is not None:
+                await mdns.stop()
+            await scheduler.stop()
             await ble.stop()
 
     fastapi_app = FastAPI(
@@ -72,6 +86,8 @@ def create_app(
     fastapi_app.state.driver_registry = driver_registry
     fastapi_app.state.device_registry = device_registry
     fastapi_app.state.mqtt_bridge = mqtt_bridge
+    fastapi_app.state.scheduler = scheduler
+    fastapi_app.state.mdns = mdns
     fastapi_app.include_router(router)
     return fastapi_app
 

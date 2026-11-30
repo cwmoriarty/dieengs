@@ -96,6 +96,9 @@ class Settings:
     mqtt_password: str | None = None
     mqtt_tls: bool = False
     mqtt_prefix: str = "dieengs"
+    ha_discovery_prefix: str = "homeassistant"
+    mdns_enabled: bool = False
+    mdns_hostname: str = "dieengs"
     log_level: str = "INFO"
 
     @property
@@ -142,5 +145,10 @@ class Settings:
             mqtt_password=os.getenv("DIEENGS_MQTT_PASSWORD") or None,
             mqtt_tls=_env_bool("DIEENGS_MQTT_TLS", False),
             mqtt_prefix=os.getenv("DIEENGS_MQTT_PREFIX", "dieengs").strip("/") or "dieengs",
+            ha_discovery_prefix=(
+                os.getenv("DIEENGS_HA_DISCOVERY_PREFIX", "homeassistant").strip("/") or "homeassistant"
+            ),
+            mdns_enabled=_env_bool("DIEENGS_MDNS_ENABLED", True),
+            mdns_hostname=os.getenv("DIEENGS_MDNS_HOSTNAME", "dieengs").strip() or "dieengs",
             log_level=os.getenv("DIEENGS_LOG_LEVEL", "INFO").upper(),
         )

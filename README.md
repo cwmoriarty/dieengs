@@ -64,6 +64,30 @@ bash /opt/dieengs/lxc/install.sh --update
 
 ---
 
+## Quick start (OPNsense firewall — 1-line installer)
+
+Run this one-liner over SSH as `root` on your OPNsense box with a USB Bluetooth dongle plugged in:
+
+```sh
+fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/main/opnsense/install.sh | sh
+```
+
+What [opnsense/install.sh](opnsense/install.sh) sets up:
+
+1. Uses Google's pure-Python Bumble BLE stack over FreeBSD's built-in `libusb` (`usb:0`), with no BlueZ or `ng_ubt` driver needed.
+2. Keeps OPNsense's `pkg` database untouched by extracting only missing FreeBSD binary packages (`pydantic_core`) into an isolated venv at `/usr/local/dieengs/.venv`.
+3. Auto-detects your OPNsense LAN IP from `/conf/config.xml` and binds only to LAN (never WAN) as an unprivileged `dieengs` user.
+4. Installs `/usr/local/etc/rc.d/dieengs`, boot hooks in `/usr/local/etc/rc.syshook.d/`, a `devd` USB hot-plug rule, and `configctl dieengs status|restart`.
+
+To update or remove DieEngs on OPNsense while keeping `/usr/local/etc/dieengs/`:
+
+```sh
+sh /usr/local/dieengs/opnsense/install.sh --update
+sh /usr/local/dieengs/opnsense/install.sh --uninstall
+```
+
+---
+
 ## Quick start (Docker)
 
 Clone the repo and build the container on a Linux host or Proxmox VM with `bluez` installed:

@@ -57,6 +57,7 @@ def _parse_kv_params(
 async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[str, Any]:
     ble = BLEManager(
         adapter=getattr(args, "adapter", None) or settings.ble_adapter,
+        backend=settings.ble_backend,
         connect_timeout=settings.ble_connect_timeout,
         write_timeout=settings.ble_write_timeout,
         scan_timeout=getattr(args, "timeout", settings.ble_scan_timeout),

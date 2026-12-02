@@ -1,0 +1,435 @@
+#!/bin/sh
+# One-line installer for DieEngs BLE Bridge on OPNsense (FreeBSD).
+#
+# Run directly on OPNsense via SSH (as root):
+#   fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/main/opnsense/install.sh | sh
+#
+# Optional environment overrides:
+#   DIEENGS_API_KEY="my-secret-token"  (auto-generated if omitted)
+#   DIEENGS_HOST="192.168.1.1"         (auto-detected OPNsense LAN IP if omitted)
+#   DIEENGS_PORT="8000"
+#   DIEENGS_BLE_ADAPTER="usb:0"        (or usb:VID:PID)
+#   DIEENGS_REPO_REF="main"
+#
+# Flags:
+#   --update     Update code and venv without overwriting /usr/local/etc/dieengs/
+#   --uninstall  Stop and remove DieEngs service and files (keeps /usr/local/etc/dieengs/)
+set -eu
+
+REPO_URL="${DIEENGS_REPO_URL:-https://github.com/cwmoriarty/dieengs}"
+REPO_REF="${DIEENGS_REPO_REF:-main}"
+APP_DIR="${DIEENGS_APP_DIR:-/usr/local/dieengs}"
+CONFIG_DIR="${DIEENGS_CONFIG_DIR:-/usr/local/etc/dieengs}"
+SERVICE_USER="${DIEENGS_USER:-dieengs}"
+SERVICE_GROUP="operator"
+PORT="${DIEENGS_PORT:-8000}"
+BLE_ADAPTER="${DIEENGS_BLE_ADAPTER:-usb:0}"
+UPDATE_ONLY=0
+UNINSTALL=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --update) UPDATE_ONLY=1 ;;
+        --uninstall) UNINSTALL=1 ;;
+        -h|--help)
+            echo "Usage: sh install.sh [--update | --uninstall]"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 1
+            ;;
+    esac
+done
+
+log() { printf '[dieengs-opnsense] %s\n' "$*"; }
+die() { printf '[dieengs-opnsense] ERROR: %s\n' "$*" >&2; exit 1; }
+
+if [ "$(id -u)" -ne 0 ]; then
+    die "Run this installer as root on OPNsense."
+fi
+
+if [ "$(uname -s)" != "FreeBSD" ]; then
+    die "This installer targets OPNsense / FreeBSD (detected: $(uname -s)). Use lxc/install.sh on Linux."
+fi
+
+if [ "$UNINSTALL" -eq 1 ]; then
+    log "Stopping and removing DieEngs service..."
+    if [ -x /usr/local/etc/rc.d/dieengs ]; then
+        /usr/local/etc/rc.d/dieengs onestop >/dev/null 2>&1 || true
+    fi
+    rm -f /usr/local/etc/rc.d/dieengs \
+          /etc/rc.conf.d/dieengs \
+          /usr/local/etc/rc.syshook.d/start/90-dieengs \
+          /usr/local/etc/rc.syshook.d/stop/10-dieengs \
+          /usr/local/etc/devd/dieengs-usb.conf \
+          /usr/local/opnsense/service/conf/actions.d/actions_dieengs.conf \
+          /usr/local/bin/dieengs
+    rm -rf "${APP_DIR}"
+    if service configd status >/dev/null 2>&1; then
+        service configd restart >/dev/null 2>&1 || true
+    fi
+    log "DieEngs removed. Your config in ${CONFIG_DIR} was preserved."
+    exit 0
+fi
+
+TMP_WORK="$(mktemp -d /tmp/dieengs-install.XXXXXX)"
+cleanup() { rm -rf "${TMP_WORK}"; }
+trap cleanup EXIT INT TERM
+
+download_file() {
+    _url="$1"
+    _dest="$2"
+    if command -v fetch >/dev/null 2>&1; then
+        fetch -q -o "${_dest}" "${_url}"
+    elif command -v curl >/dev/null 2>&1; then
+        curl -fsSL -o "${_dest}" "${_url}"
+    else
+        die "Neither 'fetch' nor 'curl' was found."
+    fi
+}
+
+# 1. Locate system Python >= 3.11 (OPNsense 25.x ships 3.11; 26.x ships 3.13)
+PYTHON_BIN=""
+for candidate in /usr/local/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.11 /usr/local/bin/python3; do
+    if [ -x "$candidate" ]; then
+        if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+            PYTHON_BIN="$candidate"
+            break
+        fi
+    fi
+done
+if [ -z "$PYTHON_BIN" ]; then
+    die "Python 3.11+ was not found in /usr/local/bin."
+fi
+
+PY_MM="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+PY_DIGITS="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}{sys.version_info.minor}")')"
+log "Using system Python ${PY_MM} (${PYTHON_BIN})"
+
+# 2. Obtain DieEngs source tree (local checkout if present, otherwise GitHub tarball)
+SRC_DIR=""
+SCRIPT_DIR=""
+if [ -f "$0" ]; then
+    SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+fi
+if [ -n "$SCRIPT_DIR" ] && [ -f "${SCRIPT_DIR}/../pyproject.toml" ]; then
+    SRC_DIR="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"
+    log "Installing from local checkout: ${SRC_DIR}"
+else
+    TARBALL="${TMP_WORK}/dieengs.tar.gz"
+    TAR_URL="${REPO_URL}/archive/refs/heads/${REPO_REF}.tar.gz"
+    log "Downloading DieEngs (${REPO_REF}) from ${TAR_URL}..."
+    download_file "${TAR_URL}" "${TARBALL}"
+    mkdir -p "${TMP_WORK}/src"
+    tar -xzf "${TARBALL}" -C "${TMP_WORK}/src" --strip-components=1
+    SRC_DIR="${TMP_WORK}/src"
+fi
+
+# 3. Copy source tree into /usr/local/dieengs (preserving .venv on --update)
+mkdir -p "${APP_DIR}"
+for item in app.py cli.py config.py pyproject.toml devices.example.yaml api core drivers mqtt ui opnsense; do
+    if [ -e "${SRC_DIR}/${item}" ]; then
+        rm -rf "${APP_DIR}/${item}"
+        cp -R "${SRC_DIR}/${item}" "${APP_DIR}/${item}"
+    fi
+done
+
+# 4. Create isolated venv inheriting OPNsense system packages (cryptography, yaml, cffi)
+VENV_DIR="${APP_DIR}/.venv"
+if [ ! -x "${VENV_DIR}/bin/python" ]; then
+    log "Creating isolated Python venv with --system-site-packages at ${VENV_DIR}..."
+    "$PYTHON_BIN" -m venv --system-site-packages "${VENV_DIR}"
+fi
+
+VENV_PY="${VENV_DIR}/bin/python"
+VENV_SITE="$("${VENV_PY}" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+
+# Ensure pip exists inside the venv (never modifying system Python)
+if ! "${VENV_PY}" -m pip --version >/dev/null 2>&1; then
+    log "Bootstrapping pip inside ${VENV_DIR}..."
+    if ! "${VENV_PY}" -m ensurepip --upgrade >/dev/null 2>&1; then
+        GET_PIP="${TMP_WORK}/get-pip.py"
+        download_file "https://bootstrap.pypa.io/get-pip.py" "${GET_PIP}"
+        "${VENV_PY}" "${GET_PIP}" --no-warn-script-location
+    fi
+fi
+
+# 5. Fetch FreeBSD ABI-matched binary wheels (pydantic_core / yaml / cryptography)
+#    into the venv WITHOUT touching OPNsense's pkg database or /usr/local/etc/pkg/repos/.
+MISSING_COMPILED=""
+if ! "${VENV_PY}" -c 'import pydantic_core, pydantic' >/dev/null 2>&1; then
+    MISSING_COMPILED="${MISSING_COMPILED} py${PY_DIGITS}-pydantic2 py${PY_DIGITS}-pydantic-core"
+fi
+if ! "${VENV_PY}" -c 'import yaml' >/dev/null 2>&1; then
+    MISSING_COMPILED="${MISSING_COMPILED} py${PY_DIGITS}-yaml"
+fi
+if ! "${VENV_PY}" -c 'import cryptography' >/dev/null 2>&1; then
+    MISSING_COMPILED="${MISSING_COMPILED} py${PY_DIGITS}-cryptography"
+fi
+
+if [ -n "${MISSING_COMPILED}" ]; then
+    log "Fetching FreeBSD binary packages into venv (read-only pkg fetch):${MISSING_COMPILED}"
+    PKG_REPOS_DIR="${TMP_WORK}/pkg-repos"
+    PKG_CACHE_DIR="${TMP_WORK}/pkg-cache"
+    PKG_DB_DIR="${TMP_WORK}/pkg-db"
+    mkdir -p "${PKG_REPOS_DIR}" "${PKG_CACHE_DIR}" "${PKG_DB_DIR}"
+    fetch_freebsd_pkgs() {
+        _branch="$1"
+        cat > "${PKG_REPOS_DIR}/FreeBSD.conf" <<EOF
+FreeBSD: {
+  url: "pkg+https://pkg.freebsd.org/\${ABI}/${_branch}",
+  mirror_type: "srv",
+  signature_type: "fingerprints",
+  fingerprints: "/usr/share/keys/pkg",
+  enabled: yes
+}
+EOF
+        if [ ! -d /usr/share/keys/pkg ]; then
+            sed -i '' 's/signature_type: "fingerprints"/signature_type: "none"/' "${PKG_REPOS_DIR}/FreeBSD.conf"
+            sed -i '' '/fingerprints:/d' "${PKG_REPOS_DIR}/FreeBSD.conf"
+        fi
+        pkg -o REPOS_DIR="${PKG_REPOS_DIR}" -o PKG_DBDIR="${PKG_DB_DIR}" update -q -r FreeBSD
+        # shellcheck disable=SC2086
+        pkg -o REPOS_DIR="${PKG_REPOS_DIR}" -o PKG_DBDIR="${PKG_DB_DIR}" fetch -y -r FreeBSD -o "${PKG_CACHE_DIR}" ${MISSING_COMPILED}
+    }
+
+    if ! fetch_freebsd_pkgs quarterly; then
+        log "Retrying FreeBSD binary fetch from 'latest' branch..."
+        fetch_freebsd_pkgs latest
+    fi
+
+    FOUND_PKGS=0
+    for pkgfile in "${PKG_CACHE_DIR}"/All/*.pkg "${PKG_CACHE_DIR}"/All/*.txz; do
+        if [ -f "${pkgfile}" ]; then
+            FOUND_PKGS=1
+            EXTRACT_DIR="${TMP_WORK}/extract"
+            rm -rf "${EXTRACT_DIR}"
+            mkdir -p "${EXTRACT_DIR}"
+            tar -xf "${pkgfile}" -C "${EXTRACT_DIR}"
+            if [ -d "${EXTRACT_DIR}/usr/local/lib/python${PY_MM}/site-packages" ]; then
+                cp -R "${EXTRACT_DIR}/usr/local/lib/python${PY_MM}/site-packages/." "${VENV_SITE}/"
+            fi
+        fi
+    done
+    if [ "${FOUND_PKGS}" -eq 0 ]; then
+        die "Failed to fetch FreeBSD binary packages for:${MISSING_COMPILED}"
+    fi
+fi
+
+# 6. Pin FreeBSD binary packages in constraints.txt so pip never tries to compile Rust/C extensions
+CONSTRAINTS_FILE="${TMP_WORK}/constraints.txt"
+"${VENV_PY}" -c "
+import importlib.metadata as m
+lines = []
+for pkg in ('pydantic', 'pydantic-core', 'PyYAML', 'cryptography', 'cffi'):
+    try:
+        lines.append(f'{pkg}=={m.version(pkg)}')
+    except m.PackageNotFoundError:
+        pass
+open('${CONSTRAINTS_FILE}', 'w', encoding='utf-8').write('\n'.join(lines) + ('\n' if lines else ''))
+"
+
+# Install pure-Python dependencies + Bumble USB BLE stack into the venv
+# (--no-deps on bumble skips C-compiled libusb-package; FreeBSD ships /usr/lib/libusb.so in base)
+log "Installing DieEngs pure-Python runtime and Bumble BLE stack..."
+"${VENV_PY}" -m pip install --quiet --disable-pip-version-check -c "${CONSTRAINTS_FILE}" \
+    "setuptools>=68.0" \
+    "typing-extensions>=4.12.0" \
+    "annotated-types>=0.6.0" \
+    "fastapi>=0.115.0" \
+    "uvicorn>=0.32.0" \
+    "aiomqtt>=2.3.0" \
+    "segno>=1.6.1" \
+    "ifaddr>=0.2.0" \
+    "click>=8.1.3" \
+    "platformdirs>=3.10.0" \
+    "prompt-toolkit>=3.0.16" \
+    "pyee>=13.0.0" \
+    "websockets>=14.0" \
+    "pyserial>=3.5" \
+    "pyserial-asyncio>=0.5" \
+    "libusb1>=3.0.0" \
+    "pyusb>=1.2.1"
+
+"${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps "bumble>=0.0.210"
+# zeroconf is optional (pure-Python fallback); skip silently if build tools are absent.
+"${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps "zeroconf>=0.136.0" >/dev/null 2>&1 || true
+
+# Install DieEngs package entrypoints into the venv without pulling Linux-only bleak/aiohomekit
+"${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation "${APP_DIR}"
+
+log "Verifying Python imports (FastAPI, Pydantic, YAML, Bumble, libusb1)..."
+"${VENV_PY}" -c "
+import fastapi, uvicorn, pydantic, yaml, bumble, usb1
+import app, cli
+from core.bumble_backend import BumbleBLEBackend
+print('Imports verified OK')
+"
+
+# 7. Create dedicated unprivileged service user in group operator
+if ! pw usershow "${SERVICE_USER}" >/dev/null 2>&1; then
+    log "Creating unprivileged user '${SERVICE_USER}' (group ${SERVICE_GROUP})..."
+    pw useradd "${SERVICE_USER}" -c "DieEngs BLE Bridge" -d /nonexistent -s /usr/sbin/nologin -G "${SERVICE_GROUP}"
+else
+    pw groupmod "${SERVICE_GROUP}" -m "${SERVICE_USER}" >/dev/null 2>&1 || true
+fi
+
+# 8. Detect OPNsense LAN IPv4 so DieEngs binds to LAN only (never WAN)
+detect_lan_ip() {
+    if [ -n "${DIEENGS_HOST:-}" ]; then
+        printf '%s\n' "${DIEENGS_HOST}"
+        return
+    fi
+    _xml_ip="$("${VENV_PY}" -c "
+import xml.etree.ElementTree as ET, ipaddress
+try:
+    root = ET.parse('/conf/config.xml').getroot()
+    ip = (root.findtext('./interfaces/lan/ipaddr') or '').strip()
+    if ip:
+        ipaddress.IPv4Address(ip)
+        print(ip)
+except Exception:
+    pass
+" 2>/dev/null || true)"
+    if [ -n "${_xml_ip}" ]; then
+        printf '%s\n' "${_xml_ip}"
+        return
+    fi
+    _if_ip="$(ifconfig 2>/dev/null | awk '/inet / {print $2}' | grep -E '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)' | head -n1 || true)"
+    if [ -n "${_if_ip}" ]; then
+        printf '%s\n' "${_if_ip}"
+        return
+    fi
+    printf '127.0.0.1\n'
+}
+
+LAN_IP="$(detect_lan_ip)"
+
+# 9. Provision persistent config in /usr/local/etc/dieengs (never overwritten on --update)
+mkdir -p "${CONFIG_DIR}/custom_drivers"
+chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "${CONFIG_DIR}"
+chmod 0750 "${CONFIG_DIR}"
+
+if [ ! -f "${CONFIG_DIR}/devices.yaml" ]; then
+    cp "${APP_DIR}/devices.example.yaml" "${CONFIG_DIR}/devices.yaml"
+    chown "${SERVICE_USER}:${SERVICE_GROUP}" "${CONFIG_DIR}/devices.yaml"
+    chmod 0600 "${CONFIG_DIR}/devices.yaml"
+fi
+
+ENV_FILE="${CONFIG_DIR}/dieengs.env"
+API_TOKEN=""
+if [ ! -f "${ENV_FILE}" ] && [ "$UPDATE_ONLY" -eq 0 ]; then
+    if [ -n "${DIEENGS_API_KEY:-}" ]; then
+        API_TOKEN="${DIEENGS_API_KEY}"
+    else
+        API_TOKEN="$("${VENV_PY}" -c 'import secrets; print(secrets.token_urlsafe(36))')"
+    fi
+    cat > "${ENV_FILE}" <<EOF
+# DieEngs BLE Bridge configuration (OPNsense / FreeBSD)
+DIEENGS_HOST=${LAN_IP}
+DIEENGS_PORT=${PORT}
+DIEENGS_API_KEY=${API_TOKEN}
+DIEENGS_BLE_BACKEND=bumble
+DIEENGS_BLE_ADAPTER=${BLE_ADAPTER}
+DIEENGS_DEVICES_FILE=${CONFIG_DIR}/devices.yaml
+DIEENGS_EXTRA_DRIVERS_DIR=${CONFIG_DIR}/custom_drivers
+DIEENGS_LOG_LEVEL=INFO
+EOF
+    chown "${SERVICE_USER}:${SERVICE_GROUP}" "${ENV_FILE}"
+    chmod 0600 "${ENV_FILE}"
+else
+    API_TOKEN="$(awk -F= '/^DIEENGS_API_KEY=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || true)"
+    LAN_IP="$(awk -F= '/^DIEENGS_HOST=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || echo "${LAN_IP}")"
+    PORT="$(awk -F= '/^DIEENGS_PORT=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || echo "${PORT}")"
+fi
+
+chown -R root:wheel "${APP_DIR}"
+chmod -R a+rX "${APP_DIR}"
+
+# 10. Install FreeBSD rc.d daemon, OPNsense boot syshooks, devd USB rule, configd action, CLI link
+install -m 0755 "${APP_DIR}/opnsense/rc.d/dieengs" /usr/local/etc/rc.d/dieengs
+mkdir -p /etc/rc.conf.d /usr/local/etc/rc.syshook.d/start /usr/local/etc/rc.syshook.d/stop /usr/local/etc/devd
+cat > /etc/rc.conf.d/dieengs <<EOF
+dieengs_enable="YES"
+dieengs_user="${SERVICE_USER}"
+dieengs_group="${SERVICE_GROUP}"
+dieengs_app_dir="${APP_DIR}"
+dieengs_env_file="${ENV_FILE}"
+EOF
+
+cat > /usr/local/etc/rc.syshook.d/start/90-dieengs <<'EOF'
+#!/bin/sh
+/usr/local/etc/rc.d/dieengs onestart
+EOF
+chmod 0755 /usr/local/etc/rc.syshook.d/start/90-dieengs
+
+cat > /usr/local/etc/rc.syshook.d/stop/10-dieengs <<'EOF'
+#!/bin/sh
+/usr/local/etc/rc.d/dieengs onestop
+EOF
+chmod 0755 /usr/local/etc/rc.syshook.d/stop/10-dieengs
+
+install -m 0644 "${APP_DIR}/opnsense/devd/dieengs-usb.conf" /usr/local/etc/devd/dieengs-usb.conf
+service devd restart >/dev/null 2>&1 || true
+
+if [ -d /usr/local/opnsense/service/conf/actions.d ]; then
+    install -m 0644 "${APP_DIR}/opnsense/actions_dieengs.conf" /usr/local/opnsense/service/conf/actions.d/actions_dieengs.conf
+    if service configd status >/dev/null 2>&1; then
+        service configd restart >/dev/null 2>&1 || true
+    fi
+fi
+
+ln -sf "${VENV_DIR}/bin/dieengs" /usr/local/bin/dieengs
+
+# 11. Start service and verify /health
+log "Starting DieEngs service..."
+/usr/local/etc/rc.d/dieengs onerestart
+
+HEALTH_URL="http://${LAN_IP}:${PORT}/health"
+READY=0
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+    if command -v fetch >/dev/null 2>&1; then
+        if fetch -q -o /dev/null "${HEALTH_URL}" 2>/dev/null; then
+            READY=1
+            break
+        fi
+    elif command -v curl >/dev/null 2>&1; then
+        if curl -fsS "${HEALTH_URL}" >/dev/null 2>&1; then
+            READY=1
+            break
+        fi
+    fi
+    sleep 1
+done
+
+BASE_URL="http://${LAN_IP}:${PORT}"
+echo ""
+echo "=================================================================="
+if [ "${READY}" -eq 1 ]; then
+    echo "DieEngs is running on OPNsense at: ${BASE_URL}"
+else
+    echo "DieEngs service installed (check /var/log/dieengs.log if not yet listening)"
+fi
+echo "=================================================================="
+echo "Config file : ${ENV_FILE} (chmod 600)"
+echo "Devices YAML: ${CONFIG_DIR}/devices.yaml"
+echo "BLE backend : bumble (${BLE_ADAPTER})"
+echo "Service     : service dieengs status | restart  (or: configctl dieengs status)"
+echo "Diagnostics : dieengs doctor"
+echo ""
+if [ -n "${API_TOKEN}" ]; then
+    echo "Scan nearby BLE devices right now:"
+    echo "  curl -H \"Authorization: Bearer ${API_TOKEN}\" \"${BASE_URL}/scan?timeout=5\""
+    echo ""
+    DIEENGS_ENV_FILE="${ENV_FILE}" /usr/local/bin/dieengs qr --url "${BASE_URL}" --include-token || true
+else
+    DIEENGS_ENV_FILE="${ENV_FILE}" /usr/local/bin/dieengs qr --url "${BASE_URL}" || true
+fi
+echo ""
+echo "Notes for OPNsense:"
+echo "  1. Plug in a USB Bluetooth dongle (no ng_ubt kernel driver needed; Bumble uses libusb)."
+echo "     Check adapters with: usbconfig list"
+echo "     To pick a specific dongle, set DIEENGS_BLE_ADAPTER=usb:VID:PID in ${ENV_FILE}."
+echo "  2. DieEngs binds only to your LAN IP (${LAN_IP}), never WAN."
+echo "     If your LAN firewall rules restrict access to 'This Firewall', add a LAN pass rule for TCP ${PORT}."

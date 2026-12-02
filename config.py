@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 _BASE_DIR = Path(__file__).resolve().parent
 _DEFAULT_LXC_ENV_FILE = Path("/etc/dieengs/dieengs.env")
+_DEFAULT_FREEBSD_ENV_FILE = Path("/usr/local/etc/dieengs/dieengs.env")
 
 
 def load_dotenv_file(env_path: Path | None = None) -> None:
     """Load simple KEY=VALUE lines into os.environ without shell evaluation."""
-    target = env_path or Path(os.getenv("DIEENGS_ENV_FILE", str(_DEFAULT_LXC_ENV_FILE)))
+    default_env = _DEFAULT_FREEBSD_ENV_FILE if sys.platform.startswith("freebsd") else _DEFAULT_LXC_ENV_FILE
+    target = env_path or Path(os.getenv("DIEENGS_ENV_FILE", str(default_env)))
     if not target.is_file():
         return
     try:
@@ -83,6 +86,7 @@ class Settings:
     yaml_drivers_dir: Path = _BASE_DIR / "drivers" / "yaml"
     plugins_dir: Path = _BASE_DIR / "drivers" / "plugins"
     extra_drivers_dir: Path | None = None
+    ble_backend: str = "auto"
     ble_adapter: str | None = None
     ble_connect_timeout: float = 10.0
     ble_write_timeout: float = 5.0
@@ -124,6 +128,9 @@ class Settings:
         extra_dir_raw = os.getenv("DIEENGS_EXTRA_DRIVERS_DIR")
         api_key = os.getenv("DIEENGS_API_KEY")
         adapter = os.getenv("DIEENGS_BLE_ADAPTER")
+        ble_backend = (os.getenv("DIEENGS_BLE_BACKEND") or "auto").strip().lower() or "auto"
+        if ble_backend not in {"auto", "bleak", "bumble"}:
+            raise ValueError(f"DIEENGS_BLE_BACKEND={ble_backend!r} must be 'auto', 'bleak', or 'bumble'.")
 
         return cls(
             host=os.getenv("DIEENGS_HOST", "127.0.0.1"),
@@ -137,6 +144,7 @@ class Settings:
                 os.getenv("DIEENGS_PLUGINS_DIR", str(_BASE_DIR / "drivers" / "plugins"))
             ),
             extra_drivers_dir=Path(extra_dir_raw) if extra_dir_raw and extra_dir_raw.strip() else None,
+            ble_backend=ble_backend,
             ble_adapter=adapter.strip() if adapter and adapter.strip() else None,
             ble_connect_timeout=_env_float("DIEENGS_BLE_CONNECT_TIMEOUT", 10.0, min_val=0.5, max_val=30.0),
             ble_write_timeout=_env_float("DIEENGS_BLE_WRITE_TIMEOUT", 5.0, min_val=0.5, max_val=30.0),

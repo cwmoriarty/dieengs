@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 import socket
 from pathlib import Path
@@ -31,8 +32,15 @@ def detect_local_ip() -> str:
 class MDNSAdvertiser:
     """Advertises DieEngs over mDNS/Bonjour (_http._tcp.local., dieengs.local)."""
 
-    def __init__(self, *, port: int, hostname: str = "dieengs") -> None:
+    def __init__(
+        self,
+        *,
+        port: int,
+        hostname: str = "dieengs",
+        bind_host: str | None = None,
+    ) -> None:
         self.port = port
+        self._bind_host = bind_host
         clean_host = hostname.strip().lower().rstrip(".") or "dieengs"
         if clean_host.endswith(".local"):
             clean_host = clean_host[: -len(".local")]
@@ -57,7 +65,16 @@ class MDNSAdvertiser:
             # Avahi already advertises <hostname>.local on Linux LXC/hosts; skip duplicate mDNS.
             logger.info("Avahi daemon detected; delegating .local resolution to Avahi.")
             return
-        ip_str = detect_local_ip()
+        ip_str = ""
+        if self._bind_host:
+            try:
+                parsed_ip = ipaddress.ip_address(self._bind_host)
+                if parsed_ip.version == 4 and not parsed_ip.is_unspecified and not parsed_ip.is_loopback:
+                    ip_str = str(parsed_ip)
+            except ValueError:
+                ip_str = ""
+        if not ip_str:
+            ip_str = detect_local_ip()
         if ip_str == "127.0.0.1":
             logger.info("Skipping mDNS advertisement because no non-loopback LAN IPv4 was found.")
             return

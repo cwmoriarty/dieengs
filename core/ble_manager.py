@@ -13,8 +13,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import bleak
-from bleak.exc import BleakDeviceNotFoundError, BleakError
+try:
+    import bleak
+    from bleak.exc import BleakDeviceNotFoundError, BleakError
+except ImportError:  # pragma: no cover - FreeBSD / OPNsense uses Bumble backend
+    bleak = None  # type: ignore[assignment]
+
+    class BleakError(Exception):  # type: ignore[no-redef]
+        """Fallback BLE transport error when Bleak is not installed."""
+
+    class BleakDeviceNotFoundError(BleakError):  # type: ignore[no-redef]
+        """Fallback device-not-found error when Bleak is not installed."""
+
+from core.bumble_backend import (
+    BumbleBLEBackend,
+    inspect_freebsd_usb_environment,
+    is_bumble_transport,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -159,9 +174,12 @@ def inspect_ble_environment(
 ) -> dict[str, Any]:
     """Inspect D-Bus socket, user-namespace UID mapping, and visible BLE controllers."""
     plat = platform_name or sys.platform
+    if plat.startswith("freebsd"):
+        return inspect_freebsd_usb_environment(adapter=os.getenv("DIEENGS_BLE_ADAPTER"))
     if plat != "linux":
         return {
             "platform": plat,
+            "backend": "bleak",
             "dbus_ready": True,
             "adapter_present": True,
             "dbus_socket": None,
@@ -384,6 +402,7 @@ class BLEManager:
         self,
         *,
         adapter: str | None = None,
+        backend: str = "auto",
         connect_timeout: float = 10.0,
         write_timeout: float = 5.0,
         scan_timeout: float = 5.0,
@@ -392,16 +411,37 @@ class BLEManager:
         max_queue_size: int = MAX_QUEUE_DEPTH,
         client_factory: Callable[..., Any] | None = None,
         scanner_factory: Callable[..., Any] | None = None,
+        bumble_backend: BumbleBLEBackend | None = None,
     ) -> None:
         self.adapter = adapter
+        self.backend = (backend or "auto").strip().lower()
         self.connect_timeout = connect_timeout
         self.write_timeout = write_timeout
         self.scan_timeout = scan_timeout
         self.retries = max(0, retries)
         self.retry_backoff = max(0.0, retry_backoff)
         self.max_queue_size = max(1, max_queue_size)
-        self._client_factory = client_factory
-        self._scanner_factory = scanner_factory
+        self._bumble_backend = bumble_backend
+        use_bumble = (
+            bumble_backend is not None
+            or self.backend == "bumble"
+            or (
+                self.backend == "auto"
+                and (
+                    sys.platform.startswith("freebsd")
+                    or is_bumble_transport(adapter)
+                    or bleak is None
+                )
+            )
+        )
+        if use_bumble and client_factory is None and scanner_factory is None:
+            if self._bumble_backend is None:
+                self._bumble_backend = BumbleBLEBackend(transport_spec=adapter or "usb:0")
+            self._client_factory = self._bumble_backend.client_factory
+            self._scanner_factory = self._bumble_backend.scanner_factory
+        else:
+            self._client_factory = client_factory
+            self._scanner_factory = scanner_factory
 
         self._queue: asyncio.PriorityQueue[_QueuedTask | None] = asyncio.PriorityQueue()
         self._sequence = 0
@@ -454,6 +494,8 @@ class BLEManager:
                 if not item.future.done():
                     item.future.cancel()
             self._queue.task_done()
+        if self._bumble_backend is not None:
+            await self._bumble_backend.close()
 
     async def write_raw(
         self,
@@ -612,7 +654,7 @@ class BLEManager:
                     parsed = int(raw[0])
                     if 0 <= parsed <= 100:
                         level = parsed
-            except BleakError:
+            except (BleakError, KeyError, RuntimeError, OSError):
                 level = None
             duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
             return {
@@ -845,7 +887,7 @@ class BLEManager:
                 await asyncio.wait_for(client.connect(), timeout=effective_timeout)
                 connected = True
                 return await session_fn(client, attempt, started)
-            except (BLEError, TimeoutError, asyncio.TimeoutError, BleakError) as exc:
+            except (BLEError, TimeoutError, asyncio.TimeoutError, BleakError, KeyError, RuntimeError, OSError) as exc:
                 last_error = _map_ble_error(exc, mac, effective_timeout, connected=connected)
                 logger.warning(
                     "BLE error for %s (attempt %d/%d): %s",
@@ -883,7 +925,7 @@ class BLEManager:
                     f"GATT write to {mac} ({step.characteristic_uuid}) timed out "
                     f"after {self.write_timeout:.1f}s"
                 ) from exc
-            except BleakError as exc:
+            except (BleakError, KeyError, RuntimeError, OSError) as exc:
                 raise BLEWriteError(
                     f"GATT write to {mac} ({step.characteristic_uuid}) failed: {exc}"
                 ) from exc
@@ -910,7 +952,7 @@ class BLEManager:
         try:
             await scanner.start()
             interrupted = await self._wait_for_scan_or_pause(timeout)
-        except BleakError as exc:
+        except (BleakError, RuntimeError, OSError) as exc:
             raise BLEConnectionError(f"BLE scan failed: {exc}") from exc
         finally:
             await self._stop_scanner(scanner)
@@ -937,15 +979,25 @@ class BLEManager:
         kwargs: dict[str, Any] = {"timeout": timeout}
         if adapter:
             kwargs["adapter"] = adapter
-        factory = self._client_factory or bleak.BleakClient
-        return factory(mac, **kwargs)
+        if self._client_factory is not None:
+            return self._client_factory(mac, **kwargs)
+        if bleak is None:
+            raise BLEConnectionError(
+                "No BLE backend available. Install 'bleak' (Linux/macOS/Windows) or 'bumble' (FreeBSD/OPNsense)."
+            )
+        return bleak.BleakClient(mac, **kwargs)
 
     def _build_scanner(self, *, detection_callback: Any, adapter: str | None) -> Any:
         kwargs: dict[str, Any] = {"detection_callback": detection_callback}
         if adapter:
             kwargs["adapter"] = adapter
-        factory = self._scanner_factory or bleak.BleakScanner
-        return factory(**kwargs)
+        if self._scanner_factory is not None:
+            return self._scanner_factory(**kwargs)
+        if bleak is None:
+            raise BLEConnectionError(
+                "No BLE backend available. Install 'bleak' (Linux/macOS/Windows) or 'bumble' (FreeBSD/OPNsense)."
+            )
+        return bleak.BleakScanner(**kwargs)
 
     async def _safe_disconnect(self, client: Any, mac: str) -> None:
         if not hasattr(client, "disconnect"):

@@ -1,0 +1,60 @@
+#!/bin/sh
+# PROVIDE: dieengs
+# REQUIRE: NETWORKING devd
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name="dieengs"
+rcvar="dieengs_enable"
+
+load_rc_config "$name"
+
+: ${dieengs_enable:="NO"}
+: ${dieengs_user:="dieengs"}
+: ${dieengs_group:="operator"}
+: ${dieengs_app_dir:="/usr/local/dieengs"}
+: ${dieengs_env_file:="/usr/local/etc/dieengs/dieengs.env"}
+: ${dieengs_log_file:="/var/log/dieengs.log"}
+
+pidfile="/var/run/${name}.pid"
+procname="${dieengs_app_dir}/.venv/bin/python"
+command="/usr/sbin/daemon"
+start_precmd="dieengs_precmd"
+start_cmd="dieengs_start"
+
+dieengs_precmd() {
+    # Grant the operator group access to USB HCI device nodes without editing /etc/devfs.rules.
+    if [ -x /sbin/devfs ]; then
+        /sbin/devfs rule apply path 'usb/*' mode 0660 group "${dieengs_group}" >/dev/null 2>&1 || true
+    fi
+    touch "${dieengs_log_file}"
+    chown "${dieengs_user}:${dieengs_group}" "${dieengs_log_file}"
+    chmod 0640 "${dieengs_log_file}"
+}
+
+dieengs_start() {
+    local _host _port
+    if [ -f "${dieengs_env_file}" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "${dieengs_env_file}"
+        set +a
+    fi
+    _host="${DIEENGS_HOST:-127.0.0.1}"
+    _port="${DIEENGS_PORT:-8000}"
+
+    echo "Starting ${name} on ${_host}:${_port}."
+    /usr/sbin/daemon -f -r \
+        -u "${dieengs_user}" \
+        -P "${pidfile}" \
+        -o "${dieengs_log_file}" \
+        -t "${name}" \
+        env DIEENGS_ENV_FILE="${dieengs_env_file}" \
+        "${dieengs_app_dir}/.venv/bin/uvicorn" app:app \
+        --app-dir "${dieengs_app_dir}" \
+        --host "${_host}" \
+        --port "${_port}"
+}
+
+run_rc_command "$1"

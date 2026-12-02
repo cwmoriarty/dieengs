@@ -39,6 +39,7 @@ def create_app(
     device_registry = DeviceRegistry.load(cfg.devices_file, driver_registry)
     ble = ble_manager or BLEManager(
         adapter=cfg.ble_adapter,
+        backend=cfg.ble_backend,
         connect_timeout=cfg.ble_connect_timeout,
         write_timeout=cfg.ble_write_timeout,
         scan_timeout=cfg.ble_scan_timeout,
@@ -52,7 +53,7 @@ def create_app(
     )
     scheduler = ScheduleRunner(ble, device_registry)
     mdns = (
-        MDNSAdvertiser(port=cfg.port, hostname=cfg.mdns_hostname)
+        MDNSAdvertiser(port=cfg.port, hostname=cfg.mdns_hostname, bind_host=cfg.host)
         if cfg.mdns_enabled
         else None
     )

@@ -11,6 +11,7 @@ from api.routes import router
 from config import Settings
 from core.automation import ScheduleRunner
 from core.ble_manager import BLEManager
+from core.homekit_ble import HomeKitBLEBridge, HomeKitPairingStore, set_homekit_bridge
 from core.mdns import MDNSAdvertiser
 from core.registry import DeviceRegistry
 from drivers.loader import load_driver_registry
@@ -55,6 +56,8 @@ def create_app(
         if cfg.mdns_enabled
         else None
     )
+    homekit_ble = HomeKitBLEBridge(HomeKitPairingStore(cfg.resolved_homekit_pairings_file))
+    set_homekit_bridge(homekit_ble)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -88,6 +91,7 @@ def create_app(
     fastapi_app.state.mqtt_bridge = mqtt_bridge
     fastapi_app.state.scheduler = scheduler
     fastapi_app.state.mdns = mdns
+    fastapi_app.state.homekit_ble = homekit_ble
     fastapi_app.include_router(router)
     return fastapi_app
 

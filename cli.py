@@ -10,9 +10,16 @@ from typing import Any
 from config import Settings
 from core.ble_manager import BLEError, BLEManager, inspect_ble_environment
 from core.fingerprints import fingerprint_device, sort_scanned_devices
+from core.homekit_ble import HomeKitBLEBridge, HomeKitPairingStore, set_homekit_bridge
 from core.mdns import detect_local_ip
 from core.qr import build_onboarding_url, render_terminal_qr
-from core.registry import DeviceRegistry, RawWriteRequest, UnknownDeviceError, execute_raw_write
+from core.registry import (
+    DeviceEntry,
+    DeviceRegistry,
+    RawWriteRequest,
+    UnknownDeviceError,
+    execute_raw_write,
+)
 from core.sensors import decode_passive_readings
 from drivers.base import BaseDriver, DriverError
 from drivers.loader import load_driver_registry
@@ -80,6 +87,31 @@ async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[
             plugins_dir=settings.plugins_dir,
             extra_dir=settings.resolved_extra_drivers_dir,
         )
+        hk_bridge = HomeKitBLEBridge(HomeKitPairingStore(settings.resolved_homekit_pairings_file))
+        set_homekit_bridge(hk_bridge)
+
+        if args.subcommand == "homekit-pair":
+            pairing = await hk_bridge.pair_accessory(
+                ble,
+                args.mac,
+                args.code,
+                timeout=args.timeout,
+            )
+            saved_name: str | None = None
+            if args.name:
+                devices = DeviceRegistry.load(settings.devices_file, drivers)
+                entry = DeviceEntry(
+                    mac=pairing["mac"],
+                    driver="homekit_ble_lock",
+                    description=args.description or pairing.get("name") or "",
+                )
+                resolved = devices.save_device(args.name, entry, overwrite=True)
+                saved_name = resolved.name
+            return {
+                "status": "ok",
+                "pairing": pairing,
+                "saved_device": saved_name,
+            }
 
         if args.subcommand == "scan":
             res = await ble.scan(timeout=args.timeout, adapter=ble.adapter)
@@ -157,6 +189,17 @@ def build_parser() -> argparse.ArgumentParser:
     trig_p.add_argument("command")
     trig_p.add_argument("--param", action="append", default=[], help="key=value parameter")
     trig_p.add_argument("--adapter", type=str, default=None)
+
+    hk_p = sub.add_parser(
+        "homekit-pair",
+        help="Pair a HomeKit BLE lock (Schlage Sense / Level) using its 8-digit setup code",
+    )
+    hk_p.add_argument("--mac", required=True, help="Lock BLE MAC address or UUID")
+    hk_p.add_argument("--code", required=True, help="8-digit HomeKit setup code (XXX-XX-XXX)")
+    hk_p.add_argument("--name", type=str, default=None, help="Optional device slug to save")
+    hk_p.add_argument("--description", type=str, default="", help="Optional room or door label")
+    hk_p.add_argument("--timeout", type=float, default=15.0)
+    hk_p.add_argument("--adapter", type=str, default=None)
 
     return parser
 

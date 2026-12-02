@@ -152,6 +152,19 @@ curl -X POST http://localhost:8000/devices/desk_led_strip/brightness \
 - **JSON command:** Publish `{"command":"brightness","params":{"brightness":75}}` to `dieengs/desk_led_strip/set`.
 - **Availability:** DieEngs publishes `online` and `offline` (LWT) on `dieengs/status`.
 
+### 7. Pair a Schlage Sense or HomeKit BLE lock (`POST /homekit/pair`)
+
+DieEngs replaces the Schlage Sense Wi-Fi Adapter (BR400) locally using Apple HAP-BLE. Unpair the lock from any BR400 bridge or HomeKit hub first, then pair it once with its 8-digit HomeKit setup code:
+
+```bash
+curl -X POST http://localhost:8000/homekit/pair \
+  -H "Authorization: Bearer $DIEENGS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"mac": "AA:BB:CC:DD:EE:FF", "setup_code": "123-45-678", "name": "front_door", "description": "Front door deadbolt"}'
+```
+
+DieEngs stores pairing keys in `homekit_pairings.json` with `0600` permissions. Control the lock over HTTP (`POST /devices/front_door/lock`, `POST /devices/front_door/unlock`, `GET /devices/front_door/status`), Apple Shortcuts, or Home Assistant MQTT Discovery (`lock` entity).
+
 ---
 
 ## Contribute a YAML device profile

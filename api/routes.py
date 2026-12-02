@@ -23,6 +23,7 @@ from core.ble_manager import (
     parse_hex_payload,
 )
 from core.fingerprints import TOP_BLE_SIGNATURES, fingerprint_device, sort_scanned_devices
+from core.homekit_ble import HomeKitNotPairedError
 from core.registry import (
     DeviceEntry,
     DuplicateDeviceError,
@@ -154,6 +155,19 @@ class ToggleScheduleRequest(BaseModel):
     enabled: bool
 
 
+class HomeKitPairRequest(BaseModel):
+    """Pair a HomeKit-over-BLE lock (such as Schlage Sense BE479) via its 8-digit code."""
+
+    mac: str = Field(..., description="Lock BLE MAC address or UUID")
+    setup_code: str = Field(..., description="8-digit HomeKit setup code (XXX-XX-XXX)")
+    name: str | None = Field(
+        default=None,
+        description="Optional device slug to save immediately in devices.yaml",
+    )
+    description: str = Field(default="", max_length=200)
+    timeout: float = Field(default=15.0, ge=2.0, le=30.0)
+
+
 class CommandResponse(BaseModel):
     status: str = "ok"
     mac: str
@@ -199,7 +213,7 @@ async def _parse_optional_params(request: Request) -> dict[str, Any] | None:
 def _map_execution_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (UnknownDeviceError, UnknownDriverError, UnknownCommandError)):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
-    if isinstance(exc, DuplicateDeviceError):
+    if isinstance(exc, (DuplicateDeviceError, HomeKitNotPairedError)):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     if isinstance(exc, (InvalidCommandParamsError, DriverLoadError, ValueError)):
         return HTTPException(status_code=_HTTP_422, detail=str(exc))
@@ -433,6 +447,13 @@ async def delete_device(device_name: str, request: Request) -> dict[str, Any]:
 async def read_device_battery(device_name: str, request: Request) -> dict[str, Any]:
     try:
         resolved = request.app.state.device_registry.get(device_name)
+        if resolved.entry.driver == "homekit_ble_lock":
+            res = await request.app.state.homekit_ble.get_lock_status(
+                request.app.state.ble_manager,
+                resolved.entry.mac,
+                timeout=resolved.entry.connect_timeout or 12.0,
+            )
+            return {"status": "ok", "device": resolved.name, **res}
         options = BleExecutionOptions(
             adapter=resolved.entry.adapter,
             connect_timeout=resolved.entry.connect_timeout,
@@ -444,6 +465,86 @@ async def read_device_battery(device_name: str, request: Request) -> dict[str, A
     except Exception as exc:
         raise _map_execution_error(exc) from exc
     return {"status": "ok", "device": resolved.name, **res}
+
+
+@router.get("/devices/{device_name}/status", dependencies=[Depends(require_api_key)])
+async def read_device_status(device_name: str, request: Request) -> dict[str, Any]:
+    try:
+        resolved = request.app.state.device_registry.get(device_name)
+        if resolved.entry.driver != "homekit_ble_lock":
+            raise ValueError(
+                f"Live status polling is supported for HomeKit BLE locks, not '{resolved.entry.driver}'."
+            )
+        res = await request.app.state.homekit_ble.get_lock_status(
+            request.app.state.ble_manager,
+            resolved.entry.mac,
+            timeout=resolved.entry.connect_timeout or 12.0,
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {"status": "ok", "device": resolved.name, **res}
+
+
+# --- HomeKit BLE Pairing (Schlage Sense BR400 replacement / Level / Yale) ---
+@router.get("/homekit/pairings", dependencies=[Depends(require_api_key)])
+async def list_homekit_pairings(request: Request) -> dict[str, Any]:
+    pairings = request.app.state.homekit_ble.store.list_pairings()
+    return {"pairings": pairings}
+
+
+@router.post(
+    "/homekit/pair",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def pair_homekit_ble_device(body: HomeKitPairRequest, request: Request) -> dict[str, Any]:
+    try:
+        pairing_summary = await request.app.state.homekit_ble.pair_accessory(
+            request.app.state.ble_manager,
+            body.mac,
+            body.setup_code,
+            timeout=body.timeout,
+        )
+        saved_device: dict[str, Any] | None = None
+        if body.name and body.name.strip():
+            entry = DeviceEntry(
+                mac=pairing_summary["mac"],
+                driver="homekit_ble_lock",
+                description=body.description.strip() or pairing_summary.get("name") or "",
+            )
+            resolved = request.app.state.device_registry.save_device(
+                body.name, entry, overwrite=True
+            )
+            mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
+            if mqtt_bridge is not None:
+                await mqtt_bridge.sync_device_discovery(
+                    resolved.name, resolved.entry, resolved.driver.metadata()
+                )
+            saved_device = {
+                "name": resolved.name,
+                "device": resolved.entry.model_dump(),
+                "driver": resolved.driver.metadata().model_dump(),
+            }
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {
+        "status": "ok",
+        "pairing": pairing_summary,
+        "saved": saved_device,
+    }
+
+
+@router.delete(
+    "/homekit/pairings/{mac}",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def unpair_homekit_ble_device(mac: str, request: Request) -> dict[str, Any]:
+    try:
+        res = await request.app.state.homekit_ble.unpair_accessory(
+            request.app.state.ble_manager, mac
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {"status": "ok", **res}
 
 
 @router.get("/scan", dependencies=[Depends(require_api_key)])

@@ -1077,6 +1077,105 @@
     </form>
   </dialog>
 
+  <!-- 1b. HomeKit BLE Lock Pairing Dialog (Schlage Sense / Level / HAP-BLE) -->
+  <dialog id="homekit-pair-dialog" closedby="any" aria-labelledby="hk-dialog-title">
+    <div class="dialog-head">
+      <h1 id="hk-dialog-title">Pair HomeKit BLE lock</h1>
+      <button type="button" class="compact" data-close-dialog="homekit-pair-dialog" aria-label="Close HomeKit pairing dialog">Close</button>
+    </div>
+    <p class="section-sub" id="hk-detected-summary"></p>
+
+    <form id="homekit-pair-form" action="/homekit/pair" method="POST" aria-labelledby="hk-dialog-title" style="margin-block-start: 1rem;">
+      <div class="field">
+        <label for="hk-code">8-digit HomeKit setup code <span aria-hidden="true">*</span></label>
+        <span id="hk-code-hint" class="hint">Printed on the back of the lock or manual (for example 123-45-678). Unpair from any BR400 bridge first.</span>
+        <input
+          type="text"
+          id="hk-code"
+          name="setup_code"
+          required
+          inputmode="numeric"
+          placeholder="123-45-678"
+          pattern="\d{3}-?\d{2}-?\d{3}"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="next"
+          aria-describedby="hk-code-hint"
+          data-error="hk-code-error"
+          autofocus
+        >
+        <div id="hk-code-error" class="error-msg">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>Enter the 8-digit HomeKit code, such as 123-45-678.</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="hk-desc">Door label</label>
+        <span id="hk-desc-hint" class="hint">Shown on the card title, such as Front door deadbolt</span>
+        <input
+          type="text"
+          id="hk-desc"
+          name="description"
+          maxlength="120"
+          enterkeyhint="next"
+          aria-describedby="hk-desc-hint"
+        >
+      </div>
+
+      <div class="field">
+        <label for="hk-name">API and MQTT slug <span aria-hidden="true">*</span></label>
+        <span id="hk-name-hint" class="hint">Lowercase letters, numbers, underscores, or hyphens (for example front_door_lock)</span>
+        <input
+          type="text"
+          id="hk-name"
+          name="name"
+          required
+          pattern="[a-z0-9][a-z0-9_\-]*"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="next"
+          aria-describedby="hk-name-hint"
+          data-error="hk-name-error"
+        >
+        <div id="hk-name-error" class="error-msg">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>Enter a lowercase slug starting with a letter or number, such as front_door_lock.</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="hk-mac">Bluetooth address <span aria-hidden="true">*</span></label>
+        <span id="hk-mac-hint" class="hint">6-byte MAC address (AA:BB:CC:DD:EE:FF) or 36-char UUID</span>
+        <input
+          type="text"
+          id="hk-mac"
+          name="mac"
+          required
+          pattern="([0-9A-Fa-f]{2}([:\-][0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          aria-describedby="hk-mac-hint"
+          data-error="hk-mac-error"
+        >
+        <div id="hk-mac-error" class="error-msg">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>Enter a MAC address like AA:BB:CC:DD:EE:FF or a 36-character UUID.</span>
+        </div>
+      </div>
+
+      <div id="hk-dialog-alert" class="dialog-alert" role="alert" hidden></div>
+
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="homekit-pair-dialog">Cancel</button>
+        <button type="submit" class="primary" id="hk-submit-btn">Pair and save lock</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- 2. Custom Device Studio Dialog -->
   <dialog id="studio-dialog" closedby="any" aria-labelledby="studio-dialog-title">
     <div class="dialog-head">
@@ -2111,20 +2210,32 @@
           });
           apiBtn.addEventListener("click", () => openIntegrationDialog(name, entry, driverMeta));
 
+          const isHomeKitLock = entry.driver === "homekit_ble_lock";
           const battBtn = el("button", {
             type: "button",
             className: "compact",
-            textContent: "Battery",
+            textContent: isHomeKitLock ? "Status" : "Battery",
           });
           battBtn.addEventListener("click", async () => {
             battBtn.disabled = true;
             try {
-              const res = await apiFetch(`/devices/${encodeURIComponent(name)}/battery`);
-              const txt =
-                res.battery_pct !== null && res.battery_pct !== undefined
-                  ? `Battery ${res.battery_pct}% (${Math.round(res.duration_ms)} ms)`
-                  : "Battery service not reported by this device";
-              cardNoteEl.textContent = txt;
+              if (isHomeKitLock) {
+                const res = await apiFetch(`/devices/${encodeURIComponent(name)}/status`);
+                const stateLabel = res.state
+                  ? res.state.charAt(0).toUpperCase() + res.state.slice(1)
+                  : "Unknown";
+                const battPart =
+                  res.battery_pct !== null && res.battery_pct !== undefined
+                    ? ` · Battery ${res.battery_pct}%`
+                    : "";
+                cardNoteEl.textContent = `${stateLabel}${battPart} (${Math.round(res.duration_ms)} ms)`;
+              } else {
+                const res = await apiFetch(`/devices/${encodeURIComponent(name)}/battery`);
+                cardNoteEl.textContent =
+                  res.battery_pct !== null && res.battery_pct !== undefined
+                    ? `Battery ${res.battery_pct}% (${Math.round(res.duration_ms)} ms)`
+                    : "Battery service not reported by this device";
+              }
               cardNoteEl.className = "card-live-note";
               cardNoteEl.hidden = false;
             } catch (err) {
@@ -2410,6 +2521,14 @@
               textContent: `Saved as ${fp.already_registered}`,
             })
           );
+        } else if (fp.support === "ready" && fp.suggested_driver === "homekit_ble_lock") {
+          const pairBtn = el("button", {
+            type: "button",
+            className: "primary compact",
+            textContent: "Pair with HomeKit code",
+          });
+          pairBtn.addEventListener("click", () => openHomeKitPairDialog(item));
+          leftActions.append(pairBtn);
         } else if (fp.support === "ready" && fp.suggested_driver) {
           const setupBtn = el("button", {
             type: "button",
@@ -2611,6 +2730,49 @@
         document.getElementById("setup-desc").value = fp.product || "";
         openModal("setup-dialog");
       };
+
+      const openHomeKitPairDialog = (item) => {
+        setDialogAlert("hk-dialog-alert", "");
+        const fp = item.fingerprint || {};
+        document.getElementById("hk-detected-summary").textContent =
+          `Pair ${fp.product || "HomeKit BLE lock"} (${item.mac}) locally using its 8-digit HomeKit setup code.`;
+        document.getElementById("hk-code").value = "";
+        document.getElementById("hk-desc").value = fp.product || "Front door lock";
+        document.getElementById("hk-name").value = fp.suggested_name || slugify(fp.product || "front_door_lock");
+        document.getElementById("hk-mac").value = item.mac || "";
+        openModal("homekit-pair-dialog");
+      };
+
+      document.getElementById("homekit-pair-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        if (!form.reportValidity()) return;
+        const btn = document.getElementById("hk-submit-btn");
+        btn.disabled = true;
+        btn.textContent = "Pairing…";
+        setDialogAlert("hk-dialog-alert", "");
+        try {
+          const payload = {
+            mac: document.getElementById("hk-mac").value.trim(),
+            setup_code: document.getElementById("hk-code").value.trim(),
+            name: document.getElementById("hk-name").value.trim(),
+            description: document.getElementById("hk-desc").value.trim(),
+          };
+          const res = await apiFetch("/homekit/pair", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          document.getElementById("homekit-pair-dialog").close();
+          await refreshAll();
+          const savedName = (res.saved && res.saved.name) || payload.name;
+          showBanner(`Paired and saved '${savedName}' via local HomeKit BLE.`, "ok");
+        } catch (err) {
+          setDialogAlert("hk-dialog-alert", err.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Pair and save lock";
+        }
+      });
 
       const openEditDeviceDialog = (name, entry) => {
         state.setupEditMode = true;

@@ -517,6 +517,22 @@ class BLEManager:
             runner=lambda: self._execute_with_retries(normalized_mac, _session, options),
         )
 
+    async def run_exclusive(
+        self,
+        runner: Callable[[], Awaitable[Any]],
+    ) -> Any:
+        """Run an arbitrary BLE coroutine exclusively on the serialized worker queue.
+
+        Pauses any active BLE scan and blocks overlapping GATT operations so
+        protocols with their own Bleak connection lifecycle (such as HAP-BLE)
+        never collide with BlueZ scans or writes.
+        """
+        return await self._enqueue(
+            priority=0,
+            is_write=True,
+            runner=runner,
+        )
+
     async def inspect_gatt(
         self,
         mac: str,

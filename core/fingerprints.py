@@ -483,18 +483,21 @@ TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
         brand="Level",
         product="Level Smart Lock",
         category="lock",
-        support="encrypted",
-        note="Uses HomeKit / Matter encrypted BLE.",
+        support="ready",
+        driver_id="homekit_ble_lock",
+        note="Pair with your 8-digit HomeKit code for local HAP-BLE lock and unlock.",
         name_prefixes=("Level",),
         manufacturer_ids=(2269,),
     ),
     EcosystemSignature(
         brand="Schlage",
-        product="Schlage Smart Lock",
+        product="Schlage Sense Smart Lock",
         category="lock",
-        support="encrypted",
-        note="Encrypted deadbolt lock.",
-        name_prefixes=("Schlage",),
+        support="ready",
+        driver_id="homekit_ble_lock",
+        note="Pair with your 8-digit HomeKit code for local lock and unlock (replaces BR400 bridge).",
+        name_prefixes=("SENSE", "Schlage", "BE479"),
+        name_contains=("Schlage", "BE479"),
         manufacturer_ids=(843,),
     ),
     # --- Personal phones, computers, trackers, and audio clutter (collapsed by default) ---
@@ -623,6 +626,37 @@ def fingerprint_device(
 
     best_driver_meta, best_driver_score = _best_driver_match(dev, driver_registry)
     best_sig, best_sig_score = _best_catalog_match(dev)
+
+    # Detect Apple HAP-BLE advertisements (manufacturer ID 0x004C, subtype 0x06)
+    # so HomeKit BLE locks are never misclassified as generic Apple personal devices.
+    apple_mfg_hex = dev.manufacturer_data.get(76, "").lower()
+    if (
+        apple_mfg_hex.startswith("06")
+        and best_driver_meta is None
+        and (best_sig is None or best_sig.support == "personal")
+        and driver_registry.has("homekit_ble_lock")
+    ):
+        # HAP-BLE payload: 06 <len> <sf> <device_id:6B> <acid:2B LE> ...
+        is_lock_cat = False
+        if len(apple_mfg_hex) >= 22:
+            try:
+                acid = int.from_bytes(bytes.fromhex(apple_mfg_hex[18:22]), "little")
+                is_lock_cat = acid == 6
+            except ValueError:
+                is_lock_cat = False
+        if is_lock_cat:
+            return {
+                "brand": "HomeKit BLE",
+                "product": dev.name or "HomeKit BLE Smart Lock",
+                "category": "lock",
+                "support": "ready",
+                "signal": sig_quality,
+                "suggested_driver": "homekit_ble_lock",
+                "suggested_name": already_registered or _slugify(dev.name or "homekit_lock", used_names),
+                "already_registered": already_registered,
+                "is_background": False,
+                "note": "HomeKit BLE lock detected. Pair with your 8-digit HomeKit setup code.",
+            }
 
     if best_driver_meta is not None and best_driver_score >= best_sig_score:
         curated_note = (

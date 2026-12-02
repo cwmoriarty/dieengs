@@ -59,6 +59,17 @@ def build_ha_discovery_messages(
             cfg["set_position_topic"] = cmd_topic
             cfg["set_position_template"] = '{"command":"position","params":{"position":{{ position }}}}'
         messages.append((f"{ha_prefix}/cover/dieengs_{device_name}/config", cfg))
+    elif {"lock", "unlock"} <= cmds:
+        cfg = {
+            "name": friendly,
+            "unique_id": f"dieengs_{device_name}_lock",
+            "command_topic": cmd_topic,
+            "payload_lock": "lock",
+            "payload_unlock": "unlock",
+            "availability_topic": avail_topic,
+            "device": device_block,
+        }
+        messages.append((f"{ha_prefix}/lock/dieengs_{device_name}/config", cfg))
     elif {"on", "off"} <= cmds and ("brightness" in cmds or "color" in cmds):
         cfg = {
             "name": friendly,

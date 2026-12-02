@@ -106,6 +106,11 @@ class Settings:
         """Directory used to load and save user-created YAML/plugin drivers."""
         return self.extra_drivers_dir or (self.devices_file.parent / "custom_drivers")
 
+    @property
+    def resolved_homekit_pairings_file(self) -> Path:
+        """File used to persist HAP-BLE pairing keys (0600 permissions)."""
+        return self.devices_file.parent / "homekit_pairings.json"
+
     @classmethod
     def from_env(cls) -> Settings:
         load_dotenv_file()

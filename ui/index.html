@@ -413,7 +413,7 @@
     .dialog-alert {
       padding: 0.75rem 1rem;
       border-radius: 0.625rem;
-      margin-block-top: 0.75rem;
+      margin-block-start: 0.75rem;
       font-size: 0.875rem;
     }
 
@@ -687,6 +687,7 @@
     input[type="password"],
     input[type="search"],
     input[type="number"],
+    input[type="time"],
     select,
     textarea {
       width: 100%;
@@ -868,8 +869,15 @@
       gap: 0.5rem;
     }
 
+    .slider-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+      gap: 0.5rem;
+    }
+
     .custom-drv-item {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem;
@@ -877,6 +885,12 @@
       border-radius: 0.5rem;
       background-color: var(--raised);
       font-size: 0.8125rem;
+    }
+
+    .custom-drv-item > span {
+      flex: 1 1 12rem;
+      min-width: 0;
+      word-break: break-all;
     }
 
     footer.foot {
@@ -1234,7 +1248,7 @@
       <fieldset>
         <legend>4. Optional visual slider command builder</legend>
         <p class="hint">Add a brightness or position slider without writing template syntax. Leave blank to skip.</p>
-        <div class="cmd-row" style="margin-block-end: 0.5rem;">
+        <div class="slider-grid" style="margin-block-end: 0.5rem;">
           <div class="field" style="margin-block-end: 0;">
             <label for="slider-cmd-name">Slider command</label>
             <input type="text" id="slider-cmd-name" placeholder="brightness" pattern="[a-z0-9][a-z0-9_\-]*" autocorrect="off" autocapitalize="none" spellcheck="false">
@@ -1248,10 +1262,10 @@
             <input type="text" id="slider-suffix-hex" placeholder="00000000ef" autocorrect="off" autocapitalize="none" spellcheck="false">
           </div>
         </div>
-        <div class="cmd-row">
+        <div class="slider-grid">
           <div class="field" style="margin-block-end: 0;">
             <label for="slider-min">Min value</label>
-            <input type="number" id="slider-min" value="0" min="0" max="255">
+            <input type="number" id="slider-min" value="0" min="0" max="254">
           </div>
           <div class="field" style="margin-block-end: 0;">
             <label for="slider-max">Max value</label>
@@ -1303,6 +1317,8 @@
 
     <div style="margin-block: 0.75rem 1rem;">
       <button type="button" id="btn-create-webhook" class="primary compact">Create 1-URL Shortcut link (no header needed)</button>
+      <p id="integrate-dialog-status" class="card-live-note" role="status" aria-live="polite" style="margin-block-start: 0.5rem;" hidden></p>
+      <div id="integrate-dialog-alert" class="dialog-alert" role="alert" hidden></div>
       <div id="integrate-webhooks-list" style="margin-block-start: 0.5rem;"></div>
     </div>
 
@@ -1679,7 +1695,7 @@
         return stripped.length >= 3 ? stripped : trimmed;
       };
 
-      // Works on both HTTPS/localhost SecureContexts and plain LAN http://<IP>:8000
+      // Works on both HTTPS/localhost SecureContexts and plain LAN http://<IP>:8000 (including inside open modals)
       const copyText = async (text) => {
         if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
           try {
@@ -1689,13 +1705,14 @@
             // Fall through to selection copy
           }
         }
+        const host = document.querySelector("dialog[open]") || document.body;
         const area = document.createElement("textarea");
         area.value = text;
         area.setAttribute("readonly", "");
         area.style.position = "fixed";
         area.style.top = "-9999px";
         area.style.opacity = "0";
-        document.body.append(area);
+        host.append(area);
         area.focus();
         area.select();
         let copied = false;
@@ -2020,7 +2037,13 @@
                 autocapitalize: "none",
                 spellcheck: "false",
               });
-              inputs[pKey] = () => (pSpec.type === "int" ? parseInt(inp.value, 10) : inp.value);
+              inputs[pKey] = () => {
+                const rawVal = inp.value.trim();
+                if (pSpec.type === "int") return rawVal === "" ? undefined : parseInt(rawVal, 10);
+                if (pSpec.type === "float") return rawVal === "" ? undefined : parseFloat(rawVal);
+                if (pSpec.type === "bool") return ["1", "true", "yes", "on"].includes(rawVal.toLowerCase());
+                return rawVal;
+              };
               genericForm.append(el("label", { for: fId, textContent: `${sentenceCase(cmdName)}: ${pKey}` }), inp);
             }
           }
@@ -2275,13 +2298,19 @@
           });
           const revBtn = el("button", { type: "button", className: "compact danger", textContent: "Revoke" });
           revBtn.addEventListener("click", async () => {
+            setDialogAlert("integrate-dialog-alert", "");
             revBtn.disabled = true;
             try {
               await apiFetch(`/webhooks/${encodeURIComponent(tok)}`, { method: "DELETE" });
               await loadCoreData();
               renderWebhooksForDevice(deviceName);
+              const statusEl = document.getElementById("integrate-dialog-status");
+              statusEl.textContent = "Revoked Shortcut link";
+              statusEl.hidden = false;
             } catch (err) {
-              showBanner(err.message, "error");
+              setDialogAlert("integrate-dialog-alert", err.message);
+            } finally {
+              revBtn.disabled = false;
             }
           });
           list.append(
@@ -2296,6 +2325,10 @@
 
       const openIntegrationDialog = (name, entry, driverMeta) => {
         state.integrateContext = { name, entry, driverMeta };
+        setDialogAlert("integrate-dialog-alert", "");
+        const statusEl = document.getElementById("integrate-dialog-status");
+        statusEl.textContent = "";
+        statusEl.hidden = true;
         document.getElementById("integrate-subtitle").textContent =
           `Trigger ${entry.description || name} (${name}) from iPhone Shortcuts, Home Assistant, scripts, or MQTT.`;
 
@@ -2316,6 +2349,8 @@
       document.getElementById("btn-create-webhook").addEventListener("click", async () => {
         const ctx = state.integrateContext;
         if (!ctx) return;
+        setDialogAlert("integrate-dialog-alert", "");
+        const statusEl = document.getElementById("integrate-dialog-status");
         const cmdName = document.getElementById("integrate-cmd-select").value;
         const cmdDesc = ctx.driverMeta && ctx.driverMeta.commands ? ctx.driverMeta.commands[cmdName] : null;
         const params = sampleParamsForCommand(cmdDesc) || {};
@@ -2328,10 +2363,13 @@
           });
           await loadCoreData();
           renderWebhooksForDevice(ctx.name);
-          await copyText(`${window.location.origin}${res.path}`);
-          showBanner(`Created and copied 1-URL link for ${ctx.name}/${cmdName}`, "ok");
+          const copied = await copyText(`${window.location.origin}${res.path}`);
+          statusEl.textContent = copied
+            ? `Created and copied 1-URL link for ${ctx.name}/${cmdName}`
+            : `Created 1-URL link for ${ctx.name}/${cmdName}`;
+          statusEl.hidden = false;
         } catch (err) {
-          showBanner(err.message, "error");
+          setDialogAlert("integrate-dialog-alert", err.message);
         } finally {
           btn.disabled = false;
         }
@@ -2807,7 +2845,15 @@
           alsoSave.checked = false;
         }
         document.getElementById("studio-char-uuid").value = "";
+        document.getElementById("studio-response").checked = false;
         document.getElementById("studio-test-hex").value = "";
+        document.getElementById("studio-notify-uuid").value = "";
+        document.getElementById("studio-notify-log").textContent = "";
+        document.getElementById("slider-cmd-name").value = "";
+        document.getElementById("slider-prefix-hex").value = "";
+        document.getElementById("slider-suffix-hex").value = "";
+        document.getElementById("slider-min").value = "0";
+        document.getElementById("slider-max").value = "100";
         addStudioCommandRow("press", "");
         renderCustomDriversInStudio();
         openModal("studio-dialog");
@@ -2847,37 +2893,58 @@
                 textContent: `Connected in ${Math.round(info.duration_ms)} ms across ${plural(totalServices, "GATT service")}, with 0 writable characteristics and ${plural(notifiable.length, "notify characteristic")}.`,
               })
             );
-            return;
+          } else {
+            out.append(
+              el("p", {
+                className: "meta-row",
+                textContent: `Found ${plural(writable.length, "writable characteristic")} in ${Math.round(info.duration_ms)} ms — select one:`,
+              })
+            );
+            const list = el("ul", { className: "char-pills" });
+            for (const ch of writable) {
+              const props = ch.properties || [];
+              const prefersResp = props.includes("write") && !props.includes("write-without-response");
+              const pill = el("button", {
+                type: "button",
+                className: "compact",
+                textContent: `${ch.uuid} (${props.join(", ")})`,
+              });
+              pill.addEventListener("click", () => {
+                document.getElementById("studio-char-uuid").value = ch.uuid;
+                document.getElementById("studio-response").checked = prefersResp;
+                syncAria(document.getElementById("studio-char-uuid"));
+              });
+              list.append(el("li", {}, [pill]));
+            }
+            out.append(list);
+            if (!document.getElementById("studio-char-uuid").value) {
+              const first = writable[0];
+              document.getElementById("studio-char-uuid").value = first.uuid;
+              document.getElementById("studio-response").checked =
+                (first.properties || []).includes("write") &&
+                !(first.properties || []).includes("write-without-response");
+            }
           }
-          out.append(
-            el("p", {
-              className: "meta-row",
-              textContent: `Found ${plural(writable.length, "writable characteristic")} in ${Math.round(info.duration_ms)} ms — select one:`,
-            })
-          );
-          const list = el("ul", { className: "char-pills" });
-          for (const ch of writable) {
-            const props = ch.properties || [];
-            const prefersResp = props.includes("write") && !props.includes("write-without-response");
-            const pill = el("button", {
-              type: "button",
-              className: "compact",
-              textContent: `${ch.uuid} (${props.join(", ")})`,
-            });
-            pill.addEventListener("click", () => {
-              document.getElementById("studio-char-uuid").value = ch.uuid;
-              document.getElementById("studio-response").checked = prefersResp;
-              syncAria(document.getElementById("studio-char-uuid"));
-            });
-            list.append(el("li", {}, [pill]));
-          }
-          out.append(list);
-          if (!document.getElementById("studio-char-uuid").value) {
-            const first = writable[0];
-            document.getElementById("studio-char-uuid").value = first.uuid;
-            document.getElementById("studio-response").checked =
-              (first.properties || []).includes("write") &&
-              !(first.properties || []).includes("write-without-response");
+          if (notifiable.length > 0) {
+            out.append(
+              el("p", {
+                className: "meta-row",
+                textContent: `Notify characteristics (${notifiable.length}) — tap to fill live listener:`,
+              })
+            );
+            const nList = el("ul", { className: "char-pills" });
+            for (const ch of notifiable) {
+              const nPill = el("button", {
+                type: "button",
+                className: "compact",
+                textContent: `${ch.uuid} (${(ch.properties || []).join(", ")})`,
+              });
+              nPill.addEventListener("click", () => {
+                document.getElementById("studio-notify-uuid").value = ch.uuid;
+              });
+              nList.append(el("li", {}, [nPill]));
+            }
+            out.append(nList);
           }
         } catch (err) {
           out.replaceChildren(el("p", { className: "meta-row", textContent: `Inspect failed: ${err.message}` }));
@@ -3024,8 +3091,20 @@
           const sliderPrefix = normalizeHexString(document.getElementById("slider-prefix-hex").value);
           const sliderSuffix = normalizeHexString(document.getElementById("slider-suffix-hex").value);
           if (sliderCmd) {
-            const sMin = parseInt(document.getElementById("slider-min").value, 10) || 0;
-            const sMax = parseInt(document.getElementById("slider-max").value, 10) || 100;
+            if (commands[sliderCmd]) {
+              setDialogAlert("studio-dialog-alert", `Slider command '${sliderCmd}' collides with a static command of the same name.`);
+              submitBtn.disabled = false;
+              return;
+            }
+            const rawMin = document.getElementById("slider-min").value;
+            const rawMax = document.getElementById("slider-max").value;
+            const sMin = rawMin === "" ? 0 : parseInt(rawMin, 10);
+            const sMax = rawMax === "" ? 100 : parseInt(rawMax, 10);
+            if (!Number.isFinite(sMin) || !Number.isFinite(sMax) || sMin >= sMax) {
+              setDialogAlert("studio-dialog-alert", "Slider min value must be less than max value.");
+              submitBtn.disabled = false;
+              return;
+            }
             commands[sliderCmd] = {
               description: `Set ${sliderCmd} (${sMin}-${sMax})`,
               template_hex: `${sliderPrefix}{${sliderCmd}:02x}${sliderSuffix}`,
@@ -3114,8 +3193,14 @@
         document.getElementById("auth-token-input").value = "";
         document.getElementById("auth-dialog").close();
         state.devices = {};
+        state.webhooks = {};
+        state.scenes = {};
+        state.schedules = {};
+        state.scannedDevices = [];
         renderHealth();
         renderDevices();
+        renderAutomations();
+        renderScanResults();
       });
 
       document.getElementById("auth-form").addEventListener("submit", async (e) => {
@@ -3178,8 +3263,14 @@
           });
           const delBtn = el("button", { type: "button", className: "compact danger", textContent: "Delete" });
           delBtn.addEventListener("click", async () => {
-            await apiFetch(`/scenes/${encodeURIComponent(sName)}`, { method: "DELETE" });
-            await loadCoreData();
+            delBtn.disabled = true;
+            try {
+              await apiFetch(`/scenes/${encodeURIComponent(sName)}`, { method: "DELETE" });
+              await loadCoreData();
+            } catch (err) {
+              showBanner(err.message, "error");
+              delBtn.disabled = false;
+            }
           });
           const summary = (scene.steps || []).map((st) => `${st.device}.${st.command}`).join(" -> ");
           grid.append(
@@ -3197,10 +3288,34 @@
         }
 
         for (const [sid, sched] of schedEntries) {
+          const toggleBtn = el("button", {
+            type: "button",
+            className: "compact",
+            textContent: sched.enabled ? "Pause" : "Resume",
+          });
+          toggleBtn.addEventListener("click", async () => {
+            toggleBtn.disabled = true;
+            try {
+              await apiFetch(`/schedules/${encodeURIComponent(sid)}`, {
+                method: "PATCH",
+                body: JSON.stringify({ enabled: !sched.enabled }),
+              });
+              await loadCoreData();
+            } catch (err) {
+              showBanner(err.message, "error");
+              toggleBtn.disabled = false;
+            }
+          });
           const delBtn = el("button", { type: "button", className: "compact danger", textContent: "Delete" });
           delBtn.addEventListener("click", async () => {
-            await apiFetch(`/schedules/${encodeURIComponent(sid)}`, { method: "DELETE" });
-            await loadCoreData();
+            delBtn.disabled = true;
+            try {
+              await apiFetch(`/schedules/${encodeURIComponent(sid)}`, { method: "DELETE" });
+              await loadCoreData();
+            } catch (err) {
+              showBanner(err.message, "error");
+              delBtn.disabled = false;
+            }
           });
           const targetDesc =
             sched.target_type === "scene" ? `Scene: ${sched.target}` : `${sched.target} · ${sched.command}`;
@@ -3214,21 +3329,35 @@
                     textContent: `${sched.time} (${(sched.days || []).join(", ")}) · ${targetDesc}`,
                   }),
                 ]),
-                el("span", { className: sched.enabled ? "tag ready" : "tag", textContent: "Schedule" }),
+                el("span", {
+                  className: sched.enabled ? "tag ready" : "tag",
+                  textContent: sched.enabled ? "Active" : "Paused",
+                }),
               ]),
-              el("div", { className: "card-footer" }, [el("span"), delBtn]),
+              el("div", { className: "card-footer" }, [toggleBtn, delBtn]),
             ])
           );
         }
         wrap.append(grid);
       };
 
+      const refreshSceneStepRemoveState = () => {
+        const rows = document.querySelectorAll("#scene-steps-list [data-scene-step]");
+        for (const r of rows) {
+          const btn = r.querySelector("[data-remove-step]");
+          if (btn) btn.disabled = rows.length <= 1;
+        }
+      };
+
+      let sceneStepCounter = 0;
       const addSceneStepRow = () => {
+        sceneStepCounter += 1;
+        const stepNum = sceneStepCounter;
         const list = document.getElementById("scene-steps-list");
         const devNames = Object.keys(state.devices);
-        const devSel = el("select");
+        const devSel = el("select", { "aria-label": `Step ${stepNum} device` });
         for (const dn of devNames) devSel.append(el("option", { value: dn, textContent: dn }));
-        const cmdSel = el("select");
+        const cmdSel = el("select", { "aria-label": `Step ${stepNum} command` });
         const fillCmds = () => {
           cmdSel.replaceChildren();
           const entry = state.devices[devSel.value];
@@ -3239,12 +3368,22 @@
         };
         devSel.addEventListener("change", fillCmds);
         fillCmds();
-        const rmBtn = el("button", { type: "button", className: "compact danger", textContent: "Remove" });
+        const rmBtn = el("button", {
+          type: "button",
+          className: "compact danger",
+          textContent: "Remove",
+          "data-remove-step": "1",
+          "aria-label": `Remove step ${stepNum}`,
+        });
         const row = el("li", { className: "cmd-row", "data-scene-step": "1" }, [devSel, cmdSel, rmBtn]);
         rmBtn.addEventListener("click", () => {
-          if (list.querySelectorAll("[data-scene-step]").length > 1) row.remove();
+          if (list.querySelectorAll("[data-scene-step]").length > 1) {
+            row.remove();
+            refreshSceneStepRemoveState();
+          }
         });
         list.append(row);
+        refreshSceneStepRemoveState();
       };
 
       document.getElementById("btn-new-scene").addEventListener("click", () => {
@@ -3254,8 +3393,11 @@
         }
         setDialogAlert("scene-dialog-alert", "");
         document.getElementById("scene-label").value = "";
-        document.getElementById("scene-name").value = "";
+        const slugInput = document.getElementById("scene-name");
+        slugInput.value = "";
+        delete slugInput.dataset.edited;
         document.getElementById("scene-steps-list").replaceChildren();
+        sceneStepCounter = 0;
         addSceneStepRow();
         openModal("scene-dialog");
       });
@@ -3273,11 +3415,24 @@
       document.getElementById("scene-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         setDialogAlert("scene-dialog-alert", "");
+        const form = e.currentTarget;
+        if (!form.checkValidity()) {
+          const firstInvalid = form.querySelector(":invalid");
+          if (firstInvalid) firstInvalid.focus();
+          return;
+        }
+        const submitBtn = document.getElementById("scene-submit-btn");
+        submitBtn.disabled = true;
         const steps = [];
         for (const r of document.querySelectorAll("#scene-steps-list [data-scene-step]")) {
           const selects = r.querySelectorAll("select");
-          if (selects[0].value && selects[1].value) {
-            steps.push({ device: selects[0].value, command: selects[1].value });
+          const dName = selects[0].value;
+          const cName = selects[1].value;
+          if (dName && cName) {
+            const devEntry = state.devices[dName];
+            const drvMeta = devEntry && state.driverMap.get(devEntry.driver);
+            const cmdDesc = drvMeta && drvMeta.commands ? drvMeta.commands[cName] : null;
+            steps.push({ device: dName, command: cName, params: sampleParamsForCommand(cmdDesc) || {} });
           }
         }
         try {
@@ -3293,6 +3448,8 @@
           await loadCoreData();
         } catch (err) {
           setDialogAlert("scene-dialog-alert", err.message);
+        } finally {
+          submitBtn.disabled = false;
         }
       });
 
@@ -3324,6 +3481,11 @@
           return;
         }
         setDialogAlert("schedule-dialog-alert", "");
+        document.getElementById("sched-label").value = "";
+        document.getElementById("sched-time").value = "07:00";
+        for (const cb of document.querySelectorAll("#sched-days-group input[type='checkbox']")) {
+          cb.checked = true;
+        }
         const targetSel = document.getElementById("sched-target");
         targetSel.replaceChildren();
         for (const dn of devNames) targetSel.append(el("option", { value: `device:${dn}`, textContent: `Device: ${dn}` }));
@@ -3335,27 +3497,57 @@
       document.getElementById("schedule-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         setDialogAlert("schedule-dialog-alert", "");
+        const form = e.currentTarget;
+        if (!form.checkValidity()) {
+          const firstInvalid = form.querySelector(":invalid");
+          if (firstInvalid) firstInvalid.focus();
+          return;
+        }
+        const days = [...document.querySelectorAll("#sched-days-group input:checked")].map((cb) => cb.value);
+        if (days.length === 0) {
+          setDialogAlert("schedule-dialog-alert", "Select at least one day of the week.");
+          return;
+        }
+        const submitBtn = document.getElementById("schedule-submit-btn");
+        submitBtn.disabled = true;
         const label = document.getElementById("sched-label").value.trim();
         const targetRaw = document.getElementById("sched-target").value;
         const isScene = targetRaw.startsWith("scene:");
-        const days = [...document.querySelectorAll("#sched-days-group input:checked")].map((cb) => cb.value);
+        const targetSlug = targetRaw.replace(/^(device|scene):/, "");
+        const cmdName = isScene ? null : document.getElementById("sched-command").value;
+        let cmdParams = {};
+        if (!isScene && cmdName) {
+          const devEntry = state.devices[targetSlug];
+          const drvMeta = devEntry && state.driverMap.get(devEntry.driver);
+          const cmdDesc = drvMeta && drvMeta.commands ? drvMeta.commands[cmdName] : null;
+          cmdParams = sampleParamsForCommand(cmdDesc) || {};
+        }
+        let schedId = slugify(label);
+        let idx = 2;
+        while (Object.prototype.hasOwnProperty.call(state.schedules, schedId)) {
+          schedId = `${slugify(label)}_${idx}`;
+          idx += 1;
+        }
         try {
           await apiFetch("/schedules", {
             method: "POST",
             body: JSON.stringify({
-              id: slugify(label),
+              id: schedId,
               label,
               time: document.getElementById("sched-time").value,
               days,
               target_type: isScene ? "scene" : "device",
-              target: targetRaw.replace(/^(device|scene):/, ""),
-              command: isScene ? null : document.getElementById("sched-command").value,
+              target: targetSlug,
+              command: cmdName,
+              params: cmdParams,
             }),
           });
           document.getElementById("schedule-dialog").close();
           await loadCoreData();
         } catch (err) {
           setDialogAlert("schedule-dialog-alert", err.message);
+        } finally {
+          submitBtn.disabled = false;
         }
       });
 

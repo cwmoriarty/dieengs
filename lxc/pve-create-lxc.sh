@@ -166,7 +166,7 @@ if [[ "$UNPRIVILEGED" -eq 1 ]]; then
   fi
 
   echo "==> Installing D-Bus policy for host user '${HOST_DBUS_USER}' (UID ${HOST_LXC_UID})..."
-  cat >/etc/dbus-1/system.d/dieengs-lxc.conf <<EOF
+  cat >"/etc/dbus-1/system.d/dieengs-lxc-${CTID}.conf" <<EOF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
@@ -189,6 +189,8 @@ fi
 trap - ERR
 
 LXC_IP="$(pct exec "$CTID" -- ip -4 -o addr show dev eth0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1 || true)"
+LXC_PORT="$(pct exec "$CTID" -- awk -F= '/^DIEENGS_PORT=/ {sub(/^[^=]*=/, ""); print}' /etc/dieengs/dieengs.env 2>/dev/null | tail -n1 | tr -d "[:space:]\"'" || true)"
+LXC_PORT="${LXC_PORT:-8000}"
 EFFECTIVE_API_KEY="$API_KEY"
 if [[ -z "$EFFECTIVE_API_KEY" ]]; then
   EFFECTIVE_API_KEY="$(pct exec "$CTID" -- awk -F= '/^DIEENGS_API_KEY=/ {sub(/^[^=]*=/, ""); print}' /etc/dieengs/dieengs.env 2>/dev/null | tail -n1 | tr -d '\r' || true)"
@@ -202,9 +204,9 @@ echo "  Config inside LXC: /etc/dieengs/devices.yaml"
 echo "  Env inside LXC:    /etc/dieengs/dieengs.env"
 
 if [[ -n "$LXC_IP" ]]; then
-  BASE_URL="http://${LXC_IP}:8000"
+  BASE_URL="http://${LXC_IP}:${LXC_PORT}"
   echo "  Browser setup UI:  ${BASE_URL}"
-  echo "  mDNS address:      http://${CT_HOSTNAME}.local:8000"
+  echo "  mDNS address:      http://${CT_HOSTNAME}.local:${LXC_PORT}"
   echo ""
   echo "Scan this QR code on your phone to open the DieEngs dashboard:"
   if [[ -n "$EFFECTIVE_API_KEY" ]]; then

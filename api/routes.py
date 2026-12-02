@@ -150,6 +150,10 @@ class SaveScheduleRequest(ScheduleEntry):
     id: str = Field(..., description="Schedule slug (for example 'morning_shades')")
 
 
+class ToggleScheduleRequest(BaseModel):
+    enabled: bool
+
+
 class CommandResponse(BaseModel):
     status: str = "ok"
     mac: str
@@ -222,11 +226,24 @@ def _pick_default_test_command(commands: dict[str, Any]) -> str:
     return next(iter(commands.keys()))
 
 
-@router.get("/", response_class=HTMLResponse, include_in_schema=False)
-async def onboarding_ui() -> HTMLResponse:
+_UI_CACHE: tuple[int, str] | None = None
+
+
+def _load_ui_html() -> str:
+    global _UI_CACHE
     if not _UI_HTML_PATH.is_file():
         raise HTTPException(status_code=404, detail="Onboarding UI file not found.")
-    return HTMLResponse(_UI_HTML_PATH.read_text(encoding="utf-8"), headers=_UI_SECURITY_HEADERS)
+    mtime_ns = _UI_HTML_PATH.stat().st_mtime_ns
+    if _UI_CACHE is not None and _UI_CACHE[0] == mtime_ns:
+        return _UI_CACHE[1]
+    text = _UI_HTML_PATH.read_text(encoding="utf-8")
+    _UI_CACHE = (mtime_ns, text)
+    return text
+
+
+@router.get("/", response_class=HTMLResponse, include_in_schema=False)
+async def onboarding_ui() -> HTMLResponse:
+    return HTMLResponse(_load_ui_html(), headers=_UI_SECURITY_HEADERS)
 
 
 @router.get("/manifest.webmanifest", include_in_schema=False)
@@ -263,7 +280,7 @@ async def health(request: Request) -> dict[str, Any]:
     mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
     mdns = getattr(request.app.state, "mdns", None)
     settings = request.app.state.settings
-    env_info = inspect_ble_environment()
+    env_info = inspect_ble_environment(configure_env=False)
     ready = bool(env_info["dbus_ready"] and env_info.get("adapter_present", True))
     return {
         "status": "ok" if ready else "degraded",
@@ -639,6 +656,24 @@ async def save_schedule(body: SaveScheduleRequest, request: Request) -> dict[str
                 params=body.params,
                 enabled=body.enabled,
             ),
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+    return {"status": "ok", "id": sid, "schedule": sched.model_dump()}
+
+
+@router.patch(
+    "/schedules/{schedule_id}",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def toggle_schedule(
+    schedule_id: str,
+    body: ToggleScheduleRequest,
+    request: Request,
+) -> dict[str, Any]:
+    try:
+        sid, sched = request.app.state.device_registry.set_schedule_enabled(
+            schedule_id, body.enabled
         )
     except Exception as exc:
         raise _map_execution_error(exc) from exc

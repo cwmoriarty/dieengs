@@ -50,6 +50,7 @@ class BLEQueueFullError(BLEError):
 
 MAX_PAYLOAD_BYTES = 512
 MAX_QUEUE_DEPTH = 64
+MAX_NOTIFY_PACKETS = 200
 
 
 def normalize_mac(address: str) -> str:
@@ -154,6 +155,7 @@ def inspect_ble_environment(
     host_socket: Path = _HOST_DBUS_SOCKET,
     default_socket: Path = _DEFAULT_DBUS_SOCKET,
     sys_bluetooth: Path = _SYS_BLUETOOTH,
+    configure_env: bool = True,
 ) -> dict[str, Any]:
     """Inspect D-Bus socket, user-namespace UID mapping, and visible BLE controllers."""
     plat = platform_name or sys.platform
@@ -169,12 +171,13 @@ def inspect_ble_environment(
             "controllers": [],
         }
 
-    configure_lxc_dbus_env(
-        platform_name=plat,
-        euid=euid,
-        uid_map_path=uid_map_path,
-        host_socket=host_socket,
-    )
+    if configure_env:
+        configure_lxc_dbus_env(
+            platform_name=plat,
+            euid=euid,
+            uid_map_path=uid_map_path,
+            host_socket=host_socket,
+        )
     socket_path = _extract_dbus_socket_path(
         os.getenv("DBUS_SYSTEM_BUS_ADDRESS"),
         host_socket=host_socket,
@@ -287,6 +290,27 @@ def _normalize_service_data(raw_sd: Any) -> dict[str, str]:
     return out
 
 
+def _merge_discovered_devices(
+    prev: DiscoveredDevice | None,
+    new: DiscoveredDevice,
+) -> DiscoveredDevice:
+    if prev is None:
+        return new
+    merged_sd = dict(prev.service_data)
+    merged_sd.update(new.service_data)
+    merged_mfg = dict(prev.manufacturer_data)
+    merged_mfg.update(new.manufacturer_data)
+    return DiscoveredDevice(
+        mac=new.mac,
+        name=new.name or prev.name,
+        rssi=new.rssi if new.rssi is not None else prev.rssi,
+        service_uuids=sorted(set(prev.service_uuids) | set(new.service_uuids)),
+        manufacturer_ids=sorted(set(prev.manufacturer_ids) | set(new.manufacturer_ids)),
+        service_data=merged_sd,
+        manufacturer_data=merged_mfg,
+    )
+
+
 def _record_device(
     discovered: dict[str, DiscoveredDevice],
     device: Any,
@@ -315,28 +339,16 @@ def _record_device(
         elif isinstance(raw_v, str):
             mfg_data[int(raw_k)] = raw_v.lower()
     service_data = _normalize_service_data(getattr(adv_data, "service_data", None))
-    prev = discovered.get(normalized)
-    if prev is not None:
-        local_name = local_name or prev.name
-        service_uuids = sorted(set(prev.service_uuids) | set(service_uuids))
-        merged_sd = dict(prev.service_data)
-        merged_sd.update(service_data)
-        service_data = merged_sd
-        merged_mfg = dict(prev.manufacturer_data)
-        merged_mfg.update(mfg_data)
-        mfg_data = merged_mfg
-        mfg_ids = sorted(set(prev.manufacturer_ids) | {int(k) for k in mfg_raw.keys()})
-    else:
-        mfg_ids = sorted(int(k) for k in mfg_raw.keys())
-    discovered[normalized] = DiscoveredDevice(
+    fresh = DiscoveredDevice(
         mac=normalized,
         name=local_name,
-        rssi=rssi if rssi is not None else (prev.rssi if prev else None),
-        service_uuids=service_uuids,
-        manufacturer_ids=mfg_ids,
+        rssi=rssi,
+        service_uuids=sorted(set(service_uuids)),
+        manufacturer_ids=sorted(int(k) for k in mfg_raw.keys()),
         service_data=service_data,
         manufacturer_data=mfg_data,
     )
+    discovered[normalized] = _merge_discovered_devices(discovered.get(normalized), fresh)
 
 
 def _collect_fallback_devices(scanner: Any, discovered: dict[str, DiscoveredDevice]) -> None:
@@ -356,7 +368,7 @@ def _map_ble_error(exc: Exception, mac: str, timeout_s: float, *, connected: boo
     if isinstance(exc, BleakDeviceNotFoundError):
         return BLETimeoutError(f"BLE device {mac} not found or out of range: {exc}")
     if connected:
-        return BLEWriteError(f"BLE GATT write failed for {mac}: {exc}")
+        return BLEWriteError(f"BLE GATT operation failed for {mac}: {exc}")
     return BLEConnectionError(f"BLE connection failed for {mac}: {exc}")
 
 
@@ -574,15 +586,22 @@ class BLEManager:
         battery_uuid = normalize_uuid("2a19")
 
         async def _read(client: Any, attempt: int, started: float) -> dict[str, Any]:
-            raw = await asyncio.wait_for(
-                client.read_gatt_char(battery_uuid),
-                timeout=self.write_timeout,
-            )
-            level = int(raw[0]) if raw else None
+            level: int | None = None
+            try:
+                raw = await asyncio.wait_for(
+                    client.read_gatt_char(battery_uuid),
+                    timeout=self.write_timeout,
+                )
+                if raw:
+                    parsed = int(raw[0])
+                    if 0 <= parsed <= 100:
+                        level = parsed
+            except BleakError:
+                level = None
             duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
             return {
                 "mac": normalized_mac,
-                "battery_pct": level if (level is not None and 0 <= level <= 100) else None,
+                "battery_pct": level,
                 "attempts": attempt,
                 "duration_ms": duration_ms,
             }
@@ -605,6 +624,8 @@ class BLEManager:
         options: BleExecutionOptions | None = None,
     ) -> dict[str, Any]:
         """Subscribe to a GATT notify/indicate characteristic and capture live packets."""
+        if bool(write_uuid) != bool(write_payload):
+            raise ValueError("Provide both write_uuid and write_payload_hex, or omit both.")
         normalized_mac = normalize_mac(mac)
         notify_uuid = normalize_uuid(characteristic_uuid)
         probe_uuid = normalize_uuid(write_uuid) if write_uuid else None
@@ -612,8 +633,13 @@ class BLEManager:
 
         async def _listen(client: Any, attempt: int, started: float) -> dict[str, Any]:
             packets: list[dict[str, Any]] = []
+            truncated = False
 
             def _on_notify(_sender: Any, data: bytearray) -> None:
+                nonlocal truncated
+                if len(packets) >= MAX_NOTIFY_PACKETS:
+                    truncated = True
+                    return
                 packets.append(
                     {
                         "offset_ms": round((time.perf_counter() - started) * _MS_PER_SECOND, 1),
@@ -644,6 +670,7 @@ class BLEManager:
                 "characteristic_uuid": notify_uuid,
                 "packets": packets,
                 "count": len(packets),
+                "truncated": truncated,
                 "attempts": attempt,
                 "duration_ms": duration_ms,
             }
@@ -703,7 +730,7 @@ class BLEManager:
                 runner=lambda r=slice_timeout: self._scan_slice(r, adapter=effective_adapter),
             )
             for dev in slice_devices:
-                discovered[dev.mac] = dev
+                discovered[dev.mac] = _merge_discovered_devices(discovered.get(dev.mac), dev)
             if not interrupted:
                 break
 

@@ -69,7 +69,7 @@ class ScheduleEntry(BaseModel):
     def _validate_days(cls, value: list[str]) -> list[str]:
         cleaned = [d.strip().lower()[:3] for d in value if d.strip()]
         if not cleaned:
-            return list(_VALID_DAYS)
+            raise ValueError("Select at least one day of the week (mon..sun).")
         invalid = [d for d in cleaned if d not in _VALID_DAYS]
         if invalid:
             raise ValueError(f"Invalid schedule day(s): {', '.join(invalid)}. Use mon..sun.")
@@ -83,7 +83,7 @@ class ScheduleEntry(BaseModel):
 
 
 class ScheduleRunner:
-    """Lightweight asyncio loop that fires enabled time schedules through the BLE queue."""
+    """Non-blocking asyncio loop that fires enabled time schedules through the BLE queue."""
 
     def __init__(
         self,
@@ -96,6 +96,7 @@ class ScheduleRunner:
         self._device_registry = device_registry
         self._poll_interval = max(1.0, poll_interval)
         self._task: asyncio.Task[None] | None = None
+        self._active_tasks: set[asyncio.Task[None]] = set()
         self._stop_event = asyncio.Event()
         self._last_fired: dict[str, str] = {}
 
@@ -107,18 +108,42 @@ class ScheduleRunner:
 
     async def stop(self) -> None:
         self._stop_event.set()
+        tasks_to_cancel = list(self._active_tasks)
         if self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-            self._task = None
+            tasks_to_cancel.append(self._task)
+        for task in tasks_to_cancel:
+            task.cancel()
+        if tasks_to_cancel:
+            await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
+        self._active_tasks.clear()
+        self._task = None
 
-    async def tick(self, now: datetime | None = None) -> list[str]:
-        """Evaluate all schedules for the current minute and execute matches."""
+    async def _run_entry(self, sched_id: str, sched: ScheduleEntry) -> None:
+        try:
+            if sched.target_type == "scene":
+                await self._device_registry.run_scene(self._ble_manager, sched.target)
+            else:
+                await self._device_registry.trigger(
+                    self._ble_manager,
+                    sched.target,
+                    sched.command or "",
+                    sched.params or None,
+                )
+            logger.info("Schedule '%s' executed (%s -> %s)", sched_id, sched.target_type, sched.target)
+        except Exception as exc:
+            logger.warning("Schedule '%s' failed: %s", sched_id, exc)
+
+    async def tick(self, now: datetime | None = None, *, wait: bool = True) -> list[str]:
+        """Evaluate all schedules for the current minute and dispatch matches."""
         current = now or datetime.now()
         hhmm = current.strftime("%H:%M")
         day_name = _WEEKDAY_TO_NAME[current.weekday()]
         minute_key = current.strftime("%Y-%m-%d %H:%M")
+
+        # Prune stale keys from prior minutes or deleted schedules
+        self._last_fired = {k: v for k, v in self._last_fired.items() if v == minute_key}
         fired: list[str] = []
+        dispatched: list[asyncio.Task[None]] = []
 
         for sched_id, sched in self._device_registry.list_schedules().items():
             if not sched.enabled or sched.time != hhmm or day_name not in sched.days:
@@ -126,28 +151,27 @@ class ScheduleRunner:
             if self._last_fired.get(sched_id) == minute_key:
                 continue
             self._last_fired[sched_id] = minute_key
-            try:
-                if sched.target_type == "scene":
-                    await self._device_registry.run_scene(self._ble_manager, sched.target)
-                else:
-                    await self._device_registry.trigger(
-                        self._ble_manager,
-                        sched.target,
-                        sched.command or "",
-                        sched.params or None,
-                    )
-                fired.append(sched_id)
-                logger.info("Schedule '%s' executed (%s -> %s)", sched_id, sched.target_type, sched.target)
-            except Exception as exc:
-                logger.warning("Schedule '%s' failed: %s", sched_id, exc)
+            fired.append(sched_id)
+            task = asyncio.create_task(self._run_entry(sched_id, sched))
+            self._active_tasks.add(task)
+            task.add_done_callback(self._active_tasks.discard)
+            dispatched.append(task)
+
+        if wait and dispatched:
+            await asyncio.gather(*dispatched, return_exceptions=True)
         return fired
 
     async def _loop(self) -> None:
         while not self._stop_event.is_set():
-            try:
-                await self.tick()
-                await asyncio.wait_for(self._stop_event.wait(), timeout=self._poll_interval)
-            except TimeoutError:
-                continue
-            except asyncio.CancelledError:
-                break
+            await self.tick(wait=False)
+            stop_task = asyncio.create_task(self._stop_event.wait())
+            sleep_task = asyncio.create_task(asyncio.sleep(self._poll_interval))
+            done, pending = await asyncio.wait(
+                {stop_task, sleep_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                task.result()

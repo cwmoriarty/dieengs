@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import logging
 import socket
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+_AVAHI_SOCKET = Path("/run/avahi-daemon/socket")
 
 try:
     from zeroconf import ServiceInfo
@@ -35,6 +37,7 @@ class MDNSAdvertiser:
         if clean_host.endswith(".local"):
             clean_host = clean_host[: -len(".local")]
         self.hostname = clean_host
+        self._registered_host = f"{clean_host}.local"
         self._azc: Any | None = None
         self._info: Any | None = None
         self._active = False
@@ -45,12 +48,19 @@ class MDNSAdvertiser:
 
     @property
     def local_url(self) -> str:
-        return f"http://{self.hostname}.local:{self.port}"
+        return f"http://{self._registered_host}:{self.port}"
 
     async def start(self) -> None:
         if AsyncZeroconf is None or ServiceInfo is None or self._active:
             return
+        if _AVAHI_SOCKET.exists():
+            # Avahi already advertises <hostname>.local on Linux LXC/hosts; skip duplicate mDNS.
+            logger.info("Avahi daemon detected; delegating .local resolution to Avahi.")
+            return
         ip_str = detect_local_ip()
+        if ip_str == "127.0.0.1":
+            logger.info("Skipping mDNS advertisement because no non-loopback LAN IPv4 was found.")
+            return
         try:
             packed_ip = socket.inet_aton(ip_str)
             info = ServiceInfo(
@@ -62,9 +72,10 @@ class MDNSAdvertiser:
                 server=f"{self.hostname}.local.",
             )
             azc = AsyncZeroconf()
-            await azc.async_register_service(info, allow_name_change=True)
             self._azc = azc
+            await azc.async_register_service(info, allow_name_change=True)
             self._info = info
+            self._registered_host = (info.server or f"{self.hostname}.local.").rstrip(".")
             self._active = True
             logger.info("Advertising mDNS service at %s (%s:%d)", self.local_url, ip_str, self.port)
         except Exception as exc:

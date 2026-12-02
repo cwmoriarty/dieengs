@@ -76,6 +76,11 @@ def build_ha_discovery_messages(
             cfg["brightness_command_template"] = (
                 '{"command":"brightness","params":{"brightness":{{ value }}}}'
             )
+        if "color" in cmds:
+            cfg["rgb_command_topic"] = cmd_topic
+            cfg["rgb_command_template"] = (
+                '{"command":"color","params":{"r":{{ red }},"g":{{ green }},"b":{{ blue }}}}'
+            )
         messages.append((f"{ha_prefix}/light/dieengs_{device_name}/config", cfg))
     else:
         for cmd_name in sorted(driver_meta.commands.keys()):

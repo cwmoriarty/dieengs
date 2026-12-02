@@ -95,8 +95,12 @@ echo "==> Creating Python 3.12 virtual environment..."
 
 mkdir -p "$CONFIG_DIR/drivers"
 if [[ ! -f "$CONFIG_DIR/devices.yaml" ]]; then
-  cp "$APP_DIR/devices.yaml" "$CONFIG_DIR/devices.yaml"
+  (
+    umask 077
+    cp "$APP_DIR/devices.yaml" "$CONFIG_DIR/devices.yaml"
+  )
 fi
+chmod 600 "$CONFIG_DIR/devices.yaml"
 
 if [[ ! -f "$CONFIG_DIR/dieengs.env" ]]; then
   (
@@ -127,7 +131,7 @@ systemctl daemon-reload
 systemctl enable --now dieengs.service
 systemctl restart dieengs.service
 
-PORT="$(awk -F= '/^DIEENGS_PORT=/ {val=$2} END {print val}' "$CONFIG_DIR/dieengs.env" 2>/dev/null | tr -d '[:space:]"' || true)"
+PORT="$(awk -F= '/^DIEENGS_PORT=/ {val=$2} END {print val}' "$CONFIG_DIR/dieengs.env" 2>/dev/null | tr -d "[:space:]\"'" || true)"
 PORT="${PORT:-8000}"
 
 echo "==> Waiting for DieEngs health endpoint on port $PORT..."

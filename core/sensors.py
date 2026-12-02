@@ -37,6 +37,28 @@ def _decode_switchbot(sd_hex: str) -> dict[str, Any]:
     return readings
 
 
+_BTHOME_SKIP_LEN: dict[int, int] = {
+    0x00: 1,  # packet id
+    0x05: 3,  # illuminance
+    0x06: 2,  # mass kg
+    0x07: 2,  # mass lb
+    0x08: 2,  # dewpoint
+    0x09: 1,  # count uint8
+    0x0A: 3,  # energy
+    0x0B: 3,  # power
+    0x0C: 2,  # voltage
+    0x0D: 2,  # pm2.5
+    0x0E: 2,  # pm10
+    0x10: 1,  # binary power
+    0x11: 1,  # binary opening
+    0x15: 1,  # binary battery
+    0x21: 1,  # binary motion
+    0x2F: 1,  # moisture
+    0x3A: 1,  # button event
+    0x3C: 2,  # dimmer event
+}
+
+
 def _decode_bthome_v2(sd_hex: str) -> dict[str, Any]:
     try:
         raw = bytes.fromhex(sd_hex)
@@ -54,10 +76,9 @@ def _decode_bthome_v2(sd_hex: str) -> dict[str, Any]:
     while idx < len(raw):
         obj_id = raw[idx]
         idx += 1
-        if obj_id == 0x00 and idx + 1 <= len(raw):  # packet id
-            idx += 1
-        elif obj_id == 0x01 and idx + 1 <= len(raw):  # battery (%)
-            readings["battery_pct"] = raw[idx]
+        if obj_id == 0x01 and idx + 1 <= len(raw):  # battery (%)
+            if 0 <= raw[idx] <= 100:
+                readings["battery_pct"] = raw[idx]
             idx += 1
         elif obj_id == 0x02 and idx + 2 <= len(raw):  # temperature (0.01 C, int16 LE)
             val = struct.unpack_from("<h", raw, idx)[0]
@@ -65,19 +86,24 @@ def _decode_bthome_v2(sd_hex: str) -> dict[str, Any]:
             idx += 2
         elif obj_id == 0x03 and idx + 2 <= len(raw):  # humidity (0.01 %, uint16 LE)
             val = struct.unpack_from("<H", raw, idx)[0]
-            readings["humidity_pct"] = round(val * 0.01, 1)
+            hum = round(val * 0.01, 1)
+            if 0 <= hum <= 100:
+                readings["humidity_pct"] = hum
             idx += 2
         elif obj_id == 0x04 and idx + 3 <= len(raw):  # pressure (0.01 hPa, uint24 LE)
             val = raw[idx] | (raw[idx + 1] << 8) | (raw[idx + 2] << 16)
             readings["pressure_hpa"] = round(val * 0.01, 1)
             idx += 3
         elif obj_id == 0x2E and idx + 1 <= len(raw):  # humidity (1 %, uint8)
-            readings["humidity_pct"] = raw[idx]
+            if 0 <= raw[idx] <= 100:
+                readings["humidity_pct"] = raw[idx]
             idx += 1
         elif obj_id == 0x45 and idx + 2 <= len(raw):  # temperature (0.1 C, int16 LE)
             val = struct.unpack_from("<h", raw, idx)[0]
             readings["temperature_c"] = round(val * 0.1, 1)
             idx += 2
+        elif obj_id in _BTHOME_SKIP_LEN and idx + _BTHOME_SKIP_LEN[obj_id] <= len(raw):
+            idx += _BTHOME_SKIP_LEN[obj_id]
         else:
             break
     return readings
@@ -113,18 +139,21 @@ def _decode_atc1441(sd_hex: str) -> dict[str, Any]:
         return {}
     if len(raw) == 13:
         temp_raw = struct.unpack_from(">h", raw, 6)[0]
-        return {
-            "temperature_c": round(temp_raw / 10.0, 1),
-            "humidity_pct": raw[8],
-            "battery_pct": raw[9],
-        }
+        out: dict[str, Any] = {"temperature_c": round(temp_raw / 10.0, 1)}
+        if 0 <= raw[8] <= 100:
+            out["humidity_pct"] = raw[8]
+        if 0 <= raw[9] <= 100:
+            out["battery_pct"] = raw[9]
+        return out
     if len(raw) == 15:
         temp_raw, hum_raw = struct.unpack_from("<hH", raw, 6)
-        return {
-            "temperature_c": round(temp_raw / 100.0, 2),
-            "humidity_pct": round(hum_raw / 100.0, 1),
-            "battery_pct": raw[12],
-        }
+        out = {"temperature_c": round(temp_raw / 100.0, 2)}
+        hum = round(hum_raw / 100.0, 1)
+        if 0 <= hum <= 100:
+            out["humidity_pct"] = hum
+        if 0 <= raw[12] <= 100:
+            out["battery_pct"] = raw[12]
+        return out
     return {}
 
 

@@ -35,14 +35,14 @@ def test_passive_sensor_decoders_switchbot_bthome_ruuvi_and_atc() -> None:
     sb_res = decode_passive_readings(sb_meter)
     assert sb_res == {"battery_pct": 91, "temperature_c": 22.4, "humidity_pct": 48}
 
-    # BTHome v2: header 0x40, battery(0x01)=85%, temp(0x02)=2350 (23.5C), hum(0x03)=5020 (50.2%)
+    # BTHome v2 with intermediate illuminance (0x05) & voltage (0x0c) skipped before temp/humidity
     bthome = DiscoveredDevice(
         mac="AA:BB:CC:00:00:02",
         name="ShellyBLU",
         rssi=-62,
         service_uuids=[],
         manufacturer_ids=[],
-        service_data={"0000fcd2-0000-1000-8000-00805f9b34fb": "400155022e09039c13"},
+        service_data={"0000fcd2-0000-1000-8000-00805f9b34fb": "400155051122330cb80b022e09039c13"},
     )
     assert decode_passive_readings(bthome) == {
         "battery_pct": 85,
@@ -95,6 +95,7 @@ def test_qr_code_and_ha_mqtt_discovery_payloads() -> None:
         drivers.get("elk_bledom_led").metadata(),
     )
     assert led_msgs[0][0] == "homeassistant/light/dieengs_desk_led/config"
+    assert led_msgs[0][1]["rgb_command_topic"] == "dieengs/desk_led/set"
 
 
 def test_pwa_webhooks_battery_notify_scenes_and_schedules(tmp_path: Path) -> None:
@@ -187,7 +188,7 @@ devices:
             assert run_res.status_code == 200
             assert len(run_res.json()["steps"]) == 1
 
-            # Create schedule
+            # Create schedule and toggle pause/resume via PATCH
             sh = client.post(
                 "/schedules",
                 headers=auth,
@@ -201,6 +202,19 @@ devices:
                 },
             )
             assert sh.status_code == 200
+            paused = client.patch(
+                "/schedules/weekday_morning",
+                headers=auth,
+                json={"enabled": False},
+            )
+            assert paused.status_code == 200
+            assert paused.json()["schedule"]["enabled"] is False
+
+            # Deleting device cascades cleanly to dependent webhooks, scenes, and schedules
+            assert client.delete("/devices/front_door", headers=auth).status_code == 200
+            assert client.get("/webhooks", headers=auth).json()["webhooks"] == {}
+            assert client.get("/scenes", headers=auth).json()["scenes"] == {}
+            assert client.get("/schedules", headers=auth).json()["schedules"] == {}
 
     assert writes == [bytes.fromhex("570100"), bytes.fromhex("570100")]
 
@@ -253,7 +267,7 @@ def test_cli_qr_and_lxc_dbus_user_policy_order(
 
     script = (REPO_ROOT / "lxc" / "pve-create-lxc.sh").read_text(encoding="utf-8")
     install_pos = script.index("lxc/install.sh")
-    policy_pos = script.index("/etc/dbus-1/system.d/dieengs-lxc.conf")
+    policy_pos = script.index("/etc/dbus-1/system.d/dieengs-lxc-${CTID}.conf")
     assert policy_pos > install_pos
     assert 'useradd --system --uid "$HOST_LXC_UID"' in script
     assert '<policy user="${HOST_DBUS_USER}">' in script

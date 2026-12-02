@@ -340,11 +340,19 @@ def save_custom_yaml_driver(
     return loaded, yaml_text
 
 
+_DRIVER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
 def delete_custom_yaml_driver(custom_dir: Path, driver_id: str) -> None:
     """Remove a user-created YAML driver file from custom_dir."""
+    if not _DRIVER_ID_RE.match(driver_id):
+        raise ValueError(f"Invalid driver id '{driver_id}'.")
+    resolved_dir = custom_dir.resolve()
     removed = False
     for suffix in (".yaml", ".yml"):
-        candidate = custom_dir / f"{driver_id}{suffix}"
+        candidate = (custom_dir / f"{driver_id}{suffix}").resolve()
+        if candidate.parent != resolved_dir:
+            raise ValueError(f"Invalid driver path for '{driver_id}'.")
         if candidate.is_file():
             candidate.unlink()
             removed = True

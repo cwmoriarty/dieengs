@@ -100,13 +100,18 @@ class DevicesConfig(BaseModel):
 
     @model_validator(mode="after")
     def _normalize_keys(self) -> DevicesConfig:
-        normalized: dict[str, DeviceEntry] = {}
-        for raw_key, entry in self.devices.items():
-            clean_key = validate_device_slug(raw_key)
-            if clean_key in normalized:
-                raise ValueError(f"Duplicate device name '{clean_key}' in devices.yaml.")
-            normalized[clean_key] = entry
-        self.devices = normalized
+        def _clean_map(raw_map: dict[str, Any], label: str) -> dict[str, Any]:
+            out: dict[str, Any] = {}
+            for raw_key, val in raw_map.items():
+                clean_key = validate_device_slug(raw_key)
+                if clean_key in out:
+                    raise ValueError(f"Duplicate {label} name '{clean_key}' in devices.yaml.")
+                out[clean_key] = val
+            return out
+
+        self.devices = _clean_map(self.devices, "device")
+        self.scenes = _clean_map(self.scenes, "scene")
+        self.schedules = _clean_map(self.schedules, "schedule")
         return self
 
 
@@ -222,6 +227,10 @@ class DeviceRegistry:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(yaml_text)
             try:
+                os.chmod(tmp_name, 0o600)
+            except OSError:
+                logger.debug("Could not chmod temp devices file '%s'", tmp_name)
+            try:
                 os.replace(tmp_name, self._devices_file)
             except OSError:
                 Path(tmp_name).unlink(missing_ok=True)
@@ -253,30 +262,75 @@ class DeviceRegistry:
         self._devices = staged
         return ResolvedDevice(name=clean_name, entry=entry, driver=driver)
 
+    def _validate_device_command(
+        self,
+        device_name: str,
+        command: str,
+        params: dict[str, Any] | None = None,
+    ) -> ResolvedDevice:
+        resolved = self.get(device_name)
+        merged = dict(resolved.entry.default_params)
+        if params:
+            merged.update(params)
+        resolved.driver.build_steps(command, merged or None)
+        return resolved
+
     def remove_device(self, name: str) -> DeviceEntry:
-        """Remove a device on disk first, then swap into memory."""
+        """Remove a device and prune dependent webhooks, scenes, and schedules atomically."""
         clean_name = name.strip().lower()
         if clean_name not in self._devices:
             raise UnknownDeviceError(f"Device '{clean_name}' is not registered in devices.yaml.")
-        staged = dict(self._devices)
-        removed = staged.pop(clean_name)
-        self._persist_snapshot(staged)
-        self._devices = staged
+        staged_devices = dict(self._devices)
+        removed = staged_devices.pop(clean_name)
+
+        staged_webhooks = {
+            tok: wh for tok, wh in self._webhooks.items() if wh.device.strip().lower() != clean_name
+        }
+        staged_scenes: dict[str, SceneEntry] = {}
+        removed_scenes: set[str] = set()
+        for sc_name, sc in self._scenes.items():
+            kept_steps = [st for st in sc.steps if st.device.strip().lower() != clean_name]
+            if kept_steps:
+                staged_scenes[sc_name] = SceneEntry(label=sc.label, steps=kept_steps)
+            else:
+                removed_scenes.add(sc_name)
+
+        staged_schedules = {
+            sid: sh
+            for sid, sh in self._schedules.items()
+            if not (
+                (sh.target_type == "device" and sh.target.strip().lower() == clean_name)
+                or (sh.target_type == "scene" and sh.target.strip().lower() in removed_scenes)
+            )
+        }
+
+        self._persist_snapshot(
+            staged_devices,
+            webhooks=staged_webhooks,
+            scenes=staged_scenes,
+            schedules=staged_schedules,
+        )
+        self._devices = staged_devices
+        self._webhooks = staged_webhooks
+        self._scenes = staged_scenes
+        self._schedules = staged_schedules
         return removed
 
     # --- Scoped Webhooks ---
     def create_webhook(self, entry: WebhookEntry) -> tuple[str, WebhookEntry]:
-        resolved = self.get(entry.device)
-        if entry.command not in resolved.driver.metadata().commands:
-            raise ValueError(
-                f"Driver '{resolved.entry.driver}' has no command '{entry.command}'."
-            )
+        resolved = self._validate_device_command(entry.device, entry.command, entry.params)
+        normalized_entry = WebhookEntry(
+            device=resolved.name,
+            command=entry.command,
+            params=entry.params,
+            label=entry.label,
+        )
         token = secrets.token_urlsafe(18)
         staged = dict(self._webhooks)
-        staged[token] = entry
+        staged[token] = normalized_entry
         self._persist_snapshot(self._devices, webhooks=staged)
         self._webhooks = staged
-        return token, entry
+        return token, normalized_entry
 
     def get_webhook(self, token: str) -> WebhookEntry:
         entry = self._webhooks.get(token)
@@ -299,11 +353,7 @@ class DeviceRegistry:
     def save_scene(self, name: str, scene: SceneEntry) -> tuple[str, SceneEntry]:
         clean = validate_device_slug(name)
         for step in scene.steps:
-            resolved = self.get(step.device)
-            if step.command not in resolved.driver.metadata().commands:
-                raise ValueError(
-                    f"Device '{step.device}' does not support command '{step.command}'."
-                )
+            self._validate_device_command(step.device, step.command, step.params)
         staged = dict(self._scenes)
         staged[clean] = scene
         self._persist_snapshot(self._devices, scenes=staged)
@@ -314,10 +364,20 @@ class DeviceRegistry:
         clean = name.strip().lower()
         if clean not in self._scenes:
             raise UnknownDeviceError(f"Scene '{clean}' not found.")
-        staged = dict(self._scenes)
-        del staged[clean]
-        self._persist_snapshot(self._devices, scenes=staged)
-        self._scenes = staged
+        staged_scenes = dict(self._scenes)
+        del staged_scenes[clean]
+        staged_schedules = {
+            sid: sh
+            for sid, sh in self._schedules.items()
+            if not (sh.target_type == "scene" and sh.target.strip().lower() == clean)
+        }
+        self._persist_snapshot(
+            self._devices,
+            scenes=staged_scenes,
+            schedules=staged_schedules,
+        )
+        self._scenes = staged_scenes
+        self._schedules = staged_schedules
 
     def list_scenes(self) -> dict[str, SceneEntry]:
         return {k: self._scenes[k] for k in sorted(self._scenes.keys())}
@@ -354,16 +414,24 @@ class DeviceRegistry:
             if schedule.target.strip().lower() not in self._scenes:
                 raise UnknownDeviceError(f"Scene '{schedule.target}' not found.")
         else:
-            resolved = self.get(schedule.target)
-            if (schedule.command or "") not in resolved.driver.metadata().commands:
-                raise ValueError(
-                    f"Device '{schedule.target}' does not support command '{schedule.command}'."
-                )
+            self._validate_device_command(schedule.target, schedule.command or "", schedule.params)
         staged = dict(self._schedules)
         staged[clean] = schedule
         self._persist_snapshot(self._devices, schedules=staged)
         self._schedules = staged
         return clean, schedule
+
+    def set_schedule_enabled(self, sched_id: str, enabled: bool) -> tuple[str, ScheduleEntry]:
+        clean = sched_id.strip().lower()
+        existing = self._schedules.get(clean)
+        if existing is None:
+            raise UnknownDeviceError(f"Schedule '{clean}' not found.")
+        updated = existing.model_copy(update={"enabled": enabled})
+        staged = dict(self._schedules)
+        staged[clean] = updated
+        self._persist_snapshot(self._devices, schedules=staged)
+        self._schedules = staged
+        return clean, updated
 
     def remove_schedule(self, sched_id: str) -> None:
         clean = sched_id.strip().lower()

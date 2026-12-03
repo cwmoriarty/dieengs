@@ -117,10 +117,10 @@ log "Using system Python ${PY_MM} (${PYTHON_BIN})"
 SRC_DIR=""
 SCRIPT_DIR=""
 if [ -f "$0" ]; then
-    SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+    SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 fi
 if [ -n "$SCRIPT_DIR" ] && [ -f "${SCRIPT_DIR}/../pyproject.toml" ]; then
-    SRC_DIR="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"
+    SRC_DIR="$(CDPATH='' cd -- "${SCRIPT_DIR}/.." && pwd)"
     log "Installing from local checkout: ${SRC_DIR}"
 else
     TARBALL="${TMP_WORK}/dieengs.tar.gz"
@@ -136,7 +136,7 @@ fi
 mkdir -p "${APP_DIR}"
 for item in app.py cli.py config.py pyproject.toml devices.example.yaml api core drivers mqtt ui opnsense; do
     if [ -e "${SRC_DIR}/${item}" ]; then
-        rm -rf "${APP_DIR}/${item}"
+        rm -rf "${APP_DIR:?}/${item}"
         cp -R "${SRC_DIR}/${item}" "${APP_DIR}/${item}"
     fi
 done

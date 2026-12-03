@@ -1,0 +1,5 @@
+<menu>
+    <Services>
+        <DieEngs VisibleName="DieEngs BLE Bridge" cssClass="fa fa-bluetooth-b fa-fw" url="/ui/dieengs" order="95" />
+    </Services>
+</menu>

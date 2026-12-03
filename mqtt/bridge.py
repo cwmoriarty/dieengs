@@ -93,6 +93,17 @@ def build_ha_discovery_messages(
                 '{"command":"color","params":{"r":{{ red }},"g":{{ green }},"b":{{ blue }}}}'
             )
         messages.append((f"{ha_prefix}/light/dieengs_{device_name}/config", cfg))
+    elif cmds == {"on", "off"}:
+        cfg = {
+            "name": friendly,
+            "unique_id": f"dieengs_{device_name}_switch",
+            "command_topic": cmd_topic,
+            "payload_on": "on",
+            "payload_off": "off",
+            "availability_topic": avail_topic,
+            "device": device_block,
+        }
+        messages.append((f"{ha_prefix}/switch/dieengs_{device_name}/config", cfg))
     else:
         for cmd_name in sorted(driver_meta.commands.keys()):
             if driver_meta.commands[cmd_name].params:

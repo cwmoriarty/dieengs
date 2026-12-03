@@ -1,18 +1,25 @@
 from __future__ import annotations
 
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import bleak
 import pytest
 
-from core.ble_manager import BLEManager, GattWriteStep, inspect_ble_environment
+from core.ble_manager import BLEManager, DiscoveredDevice, GattWriteStep, inspect_ble_environment
 from core.bumble_backend import (
     BumbleBLEBackend,
     is_bumble_transport,
     parse_bumble_advertisement,
 )
+from core.bumble_bleak_shim import install_bumble_bleak_shim, uninstall_bumble_bleak_shim
+from core.fingerprints import fingerprint_device
+from core.registry import DeviceEntry
+from drivers.loader import load_driver_registry
+from mqtt.bridge import build_ha_discovery_messages
 
 
 class FakeAdData:
@@ -268,3 +275,122 @@ def test_freebsd_environment_inspection_and_opnsense_scripts() -> None:
 
     assert "[restart]" in actions_conf.read_text(encoding="utf-8")
     assert "devfs rule apply" in devd_conf.read_text(encoding="utf-8")
+
+    # Validate OPNsense Services GUI MVC overlay XML and PHP/Volt files
+    menu_xml = root / "opnsense/mvc/app/models/OPNsense/DieEngs/Menu/Menu.xml"
+    acl_xml = root / "opnsense/mvc/app/models/OPNsense/DieEngs/ACL/ACL.xml"
+    ET.fromstring(menu_xml.read_text(encoding="utf-8"))
+    ET.fromstring(acl_xml.read_text(encoding="utf-8"))
+    for path in (
+        root / "opnsense/plugins.inc.d/dieengs.inc",
+        root / "opnsense/mvc/app/controllers/OPNsense/DieEngs/IndexController.php",
+        root / "opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/ServiceController.php",
+        root / "opnsense/mvc/app/views/OPNsense/DieEngs/index.volt",
+    ):
+        assert path.is_file()
+
+
+@pytest.mark.asyncio
+async def test_bumble_bleak_shim_powers_bleak_scanner_and_client_for_hap() -> None:
+    state: dict[str, Any] = {"scans": 0, "discovered": 0, "writes": [], "connect_addrs": []}
+    transport = FakeTransport()
+    device = FakeBumbleDevice(state)
+
+    class HapFakePeer(FakePeer):
+        def __init__(self, conn: FakeConnection) -> None:
+            super().__init__(conn, state)
+            self.services[0].characteristics[0].handle = 12
+            self.services[0].characteristics[0].descriptors = [
+                SimpleNamespace(
+                    handle=13,
+                    type=FakeUUID("dc46f0fe-81d2-4616-b5d9-6abdd796939a"),
+                )
+            ]
+
+        async def request_mtu(self, mtu: int) -> int:
+            return 185
+
+        async def read_value(self, attr: Any) -> bytes:
+            if getattr(attr, "handle", None) == 13:
+                return b"\x0b\x00"  # HAP Characteristic Instance ID = 11
+            return await super().read_value(attr)
+
+    async def _factory(_spec: str) -> tuple[FakeTransport, FakeBumbleDevice]:
+        return transport, device
+
+    backend = BumbleBLEBackend(
+        transport_spec="usb:0",
+        device_factory=_factory,
+        peer_factory=HapFakePeer,
+    )
+    assert install_bumble_bleak_shim(backend) is True
+    try:
+        seen: list[tuple[str, int]] = []
+        scanner = bleak.BleakScanner(
+            detection_callback=lambda dev, adv: seen.append((dev.address, adv.rssi))
+        )
+        await scanner.start()
+        await scanner.stop()
+        assert seen == [("AA:BB:CC:DD:EE:10", -55)]
+
+        async with bleak.BleakClient("AA:BB:CC:DD:EE:10") as client:
+            assert client.is_connected is True
+            assert client.mtu_size == 185
+            char = client.services.get_characteristic("cba20002-224d-11e6-9fb8-0002a5d5c51b")
+            assert char is not None
+            iid_desc = char.get_descriptor("dc46f0fe-81d2-4616-b5d9-6abdd796939a")
+            assert iid_desc is not None
+            raw_iid = await client.read_gatt_descriptor(iid_desc.handle)
+            assert raw_iid == bytearray(b"\x0b\x00")
+            await client.write_gatt_char(char, b"\x57\x01\x00", response=True)
+            assert state["writes"][-1] == ("cba20002-224d-11e6-9fb8-0002a5d5c51b", b"\x57\x01\x00", True)
+    finally:
+        uninstall_bumble_bleak_shim()
+        await backend.close()
+
+
+def test_new_switchbot_yaml_drivers_and_ha_switch_discovery() -> None:
+    registry = load_driver_registry(
+        yaml_dir=Path("drivers/yaml"),
+        plugins_dir=Path("drivers/plugins"),
+    )
+
+    # SwitchBot Blind Tilt
+    tilt = registry.get("switchbot_blind_tilt")
+    assert tilt.build_steps("open")[0].payload_hex == "570f450105ff32"
+    assert tilt.build_steps("close")[0].payload_hex == "570f450105ff00"
+    assert tilt.build_steps("position", {"position": 75})[0].payload_hex == "570f450105ff4b"
+
+    # SwitchBot Plug Mini + HA MQTT switch entity
+    plug = registry.get("switchbot_plug_mini")
+    assert plug.build_steps("on")[0].payload_hex == "570f50010180"
+    assert plug.build_steps("off")[0].payload_hex == "570f50010100"
+    ha_msgs = build_ha_discovery_messages(
+        "dieengs",
+        "homeassistant",
+        "desk_plug",
+        DeviceEntry(mac="AA:BB:CC:DD:EE:33", driver="switchbot_plug_mini", description="Desk Plug"),
+        plug.metadata(),
+    )
+    assert ha_msgs[0][0] == "homeassistant/switch/dieengs_desk_plug/config"
+    assert ha_msgs[0][1]["payload_on"] == "on"
+    assert ha_msgs[0][1]["payload_off"] == "off"
+
+    # SwitchBot Color Bulb + fingerprinting
+    bulb = registry.get("switchbot_color_bulb")
+    assert bulb.build_steps("on")[0].payload_hex == "570f470101"
+    assert bulb.build_steps("brightness", {"brightness": 50})[0].payload_hex == "570f47011432"
+    assert bulb.build_steps("color", {"r": 255, "g": 0, "b": 128})[0].payload_hex == "570f47011264ff0080"
+
+    bulb_dev = DiscoveredDevice(
+        mac="AA:BB:CC:DD:EE:44",
+        name="WoBulb",
+        rssi=-60,
+        service_uuids=[],
+        manufacturer_ids=[2409],
+        service_data={"0000fd3d-0000-1000-8000-00805f9b34fb": "750064"},
+    )
+    fp = fingerprint_device(bulb_dev, registry)
+    assert fp["support"] == "ready"
+    assert fp["suggested_driver"] == "switchbot_color_bulb"
+

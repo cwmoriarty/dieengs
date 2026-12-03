@@ -64,8 +64,14 @@ if [ "$UNINSTALL" -eq 1 ]; then
           /usr/local/etc/rc.syshook.d/stop/10-dieengs \
           /usr/local/etc/devd/dieengs-usb.conf \
           /usr/local/opnsense/service/conf/actions.d/actions_dieengs.conf \
-          /usr/local/bin/dieengs
-    rm -rf "${APP_DIR}"
+          /usr/local/etc/inc/plugins.inc.d/dieengs.inc \
+          /usr/local/bin/dieengs \
+          /tmp/opnsense_menu_cache.xml \
+          /tmp/opnsense_acl_cache.json
+    rm -rf "${APP_DIR}" \
+           /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs \
+           /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs \
+           /usr/local/opnsense/mvc/app/views/OPNsense/DieEngs
     if service configd status >/dev/null 2>&1; then
         service configd restart >/dev/null 2>&1 || true
     fi
@@ -217,12 +223,48 @@ EOF
     fi
 fi
 
+# Best-effort fetch of pyXX-orjson for native Schlage Sense / HomeKit BLE (aiohomekit) on OPNsense
+if ! "${VENV_PY}" -c 'import orjson' >/dev/null 2>&1; then
+    ORJSON_PKG="py${PY_DIGITS}-orjson"
+    PKG_REPOS_DIR="${TMP_WORK}/pkg-repos-opt"
+    PKG_CACHE_DIR="${TMP_WORK}/pkg-cache-opt"
+    PKG_DB_DIR="${TMP_WORK}/pkg-db-opt"
+    mkdir -p "${PKG_REPOS_DIR}" "${PKG_CACHE_DIR}" "${PKG_DB_DIR}"
+    cat > "${PKG_REPOS_DIR}/FreeBSD.conf" <<'EOF'
+FreeBSD: {
+  url: "pkg+https://pkg.freebsd.org/${ABI}/quarterly",
+  mirror_type: "srv",
+  signature_type: "fingerprints",
+  fingerprints: "/usr/share/keys/pkg",
+  enabled: yes
+}
+EOF
+    if [ ! -d /usr/share/keys/pkg ]; then
+        sed -i '' 's/signature_type: "fingerprints"/signature_type: "none"/' "${PKG_REPOS_DIR}/FreeBSD.conf"
+        sed -i '' '/fingerprints:/d' "${PKG_REPOS_DIR}/FreeBSD.conf"
+    fi
+    if pkg -o REPOS_DIR="${PKG_REPOS_DIR}" -o PKG_DBDIR="${PKG_DB_DIR}" update -q -r FreeBSD >/dev/null 2>&1 && \
+       pkg -o REPOS_DIR="${PKG_REPOS_DIR}" -o PKG_DBDIR="${PKG_DB_DIR}" fetch -y -r FreeBSD -o "${PKG_CACHE_DIR}" "${ORJSON_PKG}" >/dev/null 2>&1; then
+        for pkgfile in "${PKG_CACHE_DIR}"/All/*.pkg "${PKG_CACHE_DIR}"/All/*.txz; do
+            if [ -f "${pkgfile}" ]; then
+                EXTRACT_DIR="${TMP_WORK}/extract-opt"
+                rm -rf "${EXTRACT_DIR}"
+                mkdir -p "${EXTRACT_DIR}"
+                tar -xf "${pkgfile}" -C "${EXTRACT_DIR}"
+                if [ -d "${EXTRACT_DIR}/usr/local/lib/python${PY_MM}/site-packages" ]; then
+                    cp -R "${EXTRACT_DIR}/usr/local/lib/python${PY_MM}/site-packages/." "${VENV_SITE}/"
+                fi
+            fi
+        done
+    fi
+fi
+
 # 6. Pin FreeBSD binary packages in constraints.txt so pip never tries to compile Rust/C extensions
 CONSTRAINTS_FILE="${TMP_WORK}/constraints.txt"
 "${VENV_PY}" -c "
 import importlib.metadata as m
 lines = []
-for pkg in ('pydantic', 'pydantic-core', 'PyYAML', 'cryptography', 'cffi'):
+for pkg in ('pydantic', 'pydantic-core', 'PyYAML', 'cryptography', 'cffi', 'orjson'):
     try:
         lines.append(f'{pkg}=={m.version(pkg)}')
     except m.PackageNotFoundError:
@@ -255,6 +297,21 @@ log "Installing DieEngs pure-Python runtime and Bumble BLE stack..."
 "${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps "bumble>=0.0.210"
 # zeroconf is optional (pure-Python fallback); skip silently if build tools are absent.
 "${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps "zeroconf>=0.136.0" >/dev/null 2>&1 || true
+
+# Optional: install aiohomekit + pure-Python bleak shim deps when orjson is available (Schlage Sense HAP-BLE)
+if "${VENV_PY}" -c 'import orjson, cryptography' >/dev/null 2>&1; then
+    log "Enabling native HomeKit BLE (Schlage Sense) via Bumble Bleak shim..."
+    "${VENV_PY}" -m pip install --quiet --disable-pip-version-check -c "${CONSTRAINTS_FILE}" --no-deps \
+        "bleak>=0.22.0" \
+        "bleak-retry-connector>=4.0.0" \
+        "aiocoap>=0.4.5" \
+        "aiohappyeyeballs>=2.3.0" \
+        "async-interrupt>=1.1.1" \
+        "chacha20poly1305>=0.0.3,<0.0.4" \
+        "chacha20poly1305-reuseable>=0.12.1" \
+        "aiohomekit>=3.2.0" >/dev/null 2>&1 || \
+        log "Note: optional HomeKit BLE install skipped (standard BLE drivers remain active)."
+fi
 
 # Install DieEngs package entrypoints into the venv without pulling Linux-only bleak/aiohomekit
 "${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation "${APP_DIR}"
@@ -378,6 +435,29 @@ if [ -d /usr/local/opnsense/service/conf/actions.d ]; then
     if service configd status >/dev/null 2>&1; then
         service configd restart >/dev/null 2>&1 || true
     fi
+fi
+
+# Install OPNsense Web GUI integration (Services > DieEngs + Diagnostics > Services widget)
+if [ -d /usr/local/opnsense/mvc/app ]; then
+    log "Installing OPNsense Services > DieEngs Web GUI page..."
+    mkdir -p /usr/local/etc/inc/plugins.inc.d \
+             /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs/Menu \
+             /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs/ACL \
+             /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api \
+             /usr/local/opnsense/mvc/app/views/OPNsense/DieEngs
+    install -m 0644 "${APP_DIR}/opnsense/plugins.inc.d/dieengs.inc" \
+        /usr/local/etc/inc/plugins.inc.d/dieengs.inc
+    install -m 0644 "${APP_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/Menu/Menu.xml" \
+        /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs/Menu/Menu.xml
+    install -m 0644 "${APP_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/ACL/ACL.xml" \
+        /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs/ACL/ACL.xml
+    install -m 0644 "${APP_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/IndexController.php" \
+        /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs/IndexController.php
+    install -m 0644 "${APP_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/ServiceController.php" \
+        /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/ServiceController.php
+    install -m 0644 "${APP_DIR}/opnsense/mvc/app/views/OPNsense/DieEngs/index.volt" \
+        /usr/local/opnsense/mvc/app/views/OPNsense/DieEngs/index.volt
+    rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json
 fi
 
 ln -sf "${VENV_DIR}/bin/dieengs" /usr/local/bin/dieengs

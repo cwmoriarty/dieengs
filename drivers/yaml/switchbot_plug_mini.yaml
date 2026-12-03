@@ -1,0 +1,18 @@
+id: switchbot_plug_mini
+name: SwitchBot Plug Mini
+vendor: SwitchBot
+model: WoPlug Mini (US / JP)
+description: Controls a SwitchBot Plug Mini smart outlet over BLE GATT (on and off).
+characteristic_uuid: "cba20002-224d-11e6-9fb8-0002a5d5c51b"
+response: false
+match:
+  name_prefixes: ["WoPlug"]
+  service_data_prefixes:
+    "0000fd3d-0000-1000-8000-00805f9b34fb": ["67", "6a", "70"]
+commands:
+  on:
+    description: Turn the smart plug ON
+    payload_hex: "570f50010180"
+  off:
+    description: Turn the smart plug OFF
+    payload_hex: "570f50010100"

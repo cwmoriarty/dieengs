@@ -1,0 +1,10 @@
+<acl>
+    <page-services-dieengs>
+        <name>Services: DieEngs BLE Bridge</name>
+        <patterns>
+            <pattern>ui/dieengs/*</pattern>
+            <pattern>ui/dieengs</pattern>
+            <pattern>api/dieengs/*</pattern>
+        </patterns>
+    </page-services-dieengs>
+</acl>

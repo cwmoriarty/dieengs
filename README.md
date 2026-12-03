@@ -96,7 +96,7 @@ What [opnsense/install.sh](opnsense/install.sh) sets up:
 1. Extracts any missing FreeBSD binary packages (`pydantic_core`) into an isolated venv at `/usr/local/dieengs/.venv` without changing OPNsense's `pkg` database or repos.
 2. Reads your OPNsense LAN IP from `/conf/config.xml` and binds only to LAN (never WAN) as an unprivileged `dieengs` user in group `operator`.
 3. Writes config to `/usr/local/etc/dieengs/dieengs.env` (`0600`) and `/usr/local/etc/dieengs/devices.yaml` (`0600`).
-4. Installs `/usr/local/etc/rc.d/dieengs`, OPNsense boot hooks in `/usr/local/etc/rc.syshook.d/`, a `devd` USB hot-plug rule, and `configctl dieengs status|restart`.
+4. Installs `/usr/local/etc/rc.d/dieengs`, OPNsense boot hooks in `/usr/local/etc/rc.syshook.d/`, a `devd` USB hot-plug rule, `configctl dieengs status|restart`, and a **Services > DieEngs BLE Bridge** page in the OPNsense Web GUI.
 5. Starts the service and prints your LAN dashboard URL, terminal QR code, and `curl` scan command.
 
 ### 3. Check and manage the service
@@ -109,7 +109,7 @@ service dieengs status        # or: configctl dieengs status
 
 - **Firewall access:** DieEngs binds only to your LAN IP. If your LAN rules block traffic to `This Firewall`, add a LAN pass rule for TCP `8000` to `LAN address`.
 - **Multiple USB dongles:** Set `DIEENGS_BLE_ADAPTER=usb:VID:PID` in `/usr/local/etc/dieengs/dieengs.env`, then run `service dieengs restart`.
-- **HomeKit BLE note:** Standard BLE profiles, passive sensors, Custom Studio, Shortcuts, and MQTT run natively on OPNsense. Schlage Sense HAP-BLE (`aiohomekit`) requires Linux, Proxmox LXC, Docker, or macOS.
+- **HomeKit BLE on OPNsense:** If FreeBSD's `orjson` package is available, the installer enables `aiohomekit` over the Bumble Bleak shim. Schlage Sense locks then work on OPNsense too.
 
 ### 4. Update or uninstall
 
@@ -124,7 +124,13 @@ sh /usr/local/dieengs/opnsense/install.sh --uninstall
 
 ## Quick start (Docker)
 
-Clone the repo and build the container on a Linux host or Proxmox VM with `bluez` installed:
+Pull the multi-arch container image from GitHub Container Registry (`linux/amd64` and `linux/arm64`), or build locally on any Linux host with `bluez`:
+
+```bash
+docker pull ghcr.io/cwmoriarty/dieengs:latest
+```
+
+Or build from source:
 
 ```bash
 git clone https://github.com/cwmoriarty/dieengs.git

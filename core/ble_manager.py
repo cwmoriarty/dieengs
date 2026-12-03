@@ -466,6 +466,10 @@ class BLEManager:
     def scan_pause_count(self) -> int:
         return self._scan_pause_count
 
+    @property
+    def bumble_backend(self) -> BumbleBLEBackend | None:
+        return self._bumble_backend
+
     async def start(self) -> None:
         configure_lxc_dbus_env()
         if self._worker_task is not None and not self._worker_task.done():

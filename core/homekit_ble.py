@@ -282,6 +282,11 @@ class HomeKitBLEBridge:
         formatted_code = normalize_setup_code(setup_code)
 
         async def _pair() -> dict[str, Any]:
+            bumble_backend = getattr(ble_manager, "bumble_backend", None)
+            if bumble_backend is not None:
+                from core.bumble_bleak_shim import install_bumble_bleak_shim
+
+                install_bumble_bleak_shim(bumble_backend)
             controller = self._controller_factory()
             pairing: Any = None
             await controller.async_start()
@@ -355,6 +360,11 @@ class HomeKitBLEBridge:
         device_id = str(record.get("device_id") or pairing_data.get("AccessoryPairingID") or "")
 
         async def _run() -> Any:
+            bumble_backend = getattr(ble_manager, "bumble_backend", None)
+            if bumble_backend is not None:
+                from core.bumble_bleak_shim import install_bumble_bleak_shim
+
+                install_bumble_bleak_shim(bumble_backend)
             controller = self._controller_factory()
             pairing: Any = None
             await controller.async_start()

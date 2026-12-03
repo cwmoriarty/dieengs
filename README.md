@@ -2,7 +2,7 @@
 
 DieEngs is a small two-way Bluetooth to WiFi  ( HTTP and MQTT ) bridge, designed to replace the need for many proprietary "smart" hubs that do just that for their specific products. 
 
-It runs in Docker or a native Proxmox VE LXC container on any Linux host with a USB Bluetooth dongle.
+It runs in Docker, a Proxmox VE LXC container, or directly on an OPNsense / FreeBSD host with a USB Bluetooth dongle.
 
 Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.12 service. You can send GATT writes to SwitchBot bots, SOMA shades, desks, LED strips, and custom BLE hardware from one bridge.
 
@@ -64,22 +64,56 @@ bash /opt/dieengs/lxc/install.sh --update
 
 ---
 
-## Quick start (OPNsense firewall — 1-line installer)
+## Quick start (OPNsense / FreeBSD)
 
-Run this one-liner over SSH as `root` on your OPNsense box with a USB Bluetooth dongle plugged in:
+### 1. Plug in a USB Bluetooth dongle
+
+Plug a USB Bluetooth adapter into your OPNsense or FreeBSD box and check that the kernel sees it:
+
+```sh
+usbconfig list
+```
+
+Do not load `ng_ubt`. DieEngs uses Google's pure-Python Bumble BLE stack directly over FreeBSD's built-in `libusb` (`usb:0`).
+
+*(On plain FreeBSD without Python 3.11+, run `pkg install -y python311` first. OPNsense already includes Python.)*
+
+### 2. Run the 1-line installer as `root`
 
 ```sh
 fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/main/opnsense/install.sh | sh
 ```
 
+You can also pass optional overrides before `sh`:
+
+```sh
+fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/main/opnsense/install.sh | \
+  DIEENGS_PORT=8000 DIEENGS_BLE_ADAPTER="usb:0" sh
+```
+
 What [opnsense/install.sh](opnsense/install.sh) sets up:
 
-1. Uses Google's pure-Python Bumble BLE stack over FreeBSD's built-in `libusb` (`usb:0`), with no BlueZ or `ng_ubt` driver needed.
-2. Keeps OPNsense's `pkg` database untouched by extracting only missing FreeBSD binary packages (`pydantic_core`) into an isolated venv at `/usr/local/dieengs/.venv`.
-3. Auto-detects your OPNsense LAN IP from `/conf/config.xml` and binds only to LAN (never WAN) as an unprivileged `dieengs` user.
-4. Installs `/usr/local/etc/rc.d/dieengs`, boot hooks in `/usr/local/etc/rc.syshook.d/`, a `devd` USB hot-plug rule, and `configctl dieengs status|restart`.
+1. Extracts any missing FreeBSD binary packages (`pydantic_core`) into an isolated venv at `/usr/local/dieengs/.venv` without changing OPNsense's `pkg` database or repos.
+2. Reads your OPNsense LAN IP from `/conf/config.xml` and binds only to LAN (never WAN) as an unprivileged `dieengs` user in group `operator`.
+3. Writes config to `/usr/local/etc/dieengs/dieengs.env` (`0600`) and `/usr/local/etc/dieengs/devices.yaml` (`0600`).
+4. Installs `/usr/local/etc/rc.d/dieengs`, OPNsense boot hooks in `/usr/local/etc/rc.syshook.d/`, a `devd` USB hot-plug rule, and `configctl dieengs status|restart`.
+5. Starts the service and prints your LAN dashboard URL, terminal QR code, and `curl` scan command.
 
-To update or remove DieEngs on OPNsense while keeping `/usr/local/etc/dieengs/`:
+### 3. Check and manage the service
+
+```sh
+dieengs doctor
+dieengs scan --timeout 5
+service dieengs status        # or: configctl dieengs status
+```
+
+- **Firewall access:** DieEngs binds only to your LAN IP. If your LAN rules block traffic to `This Firewall`, add a LAN pass rule for TCP `8000` to `LAN address`.
+- **Multiple USB dongles:** Set `DIEENGS_BLE_ADAPTER=usb:VID:PID` in `/usr/local/etc/dieengs/dieengs.env`, then run `service dieengs restart`.
+- **HomeKit BLE note:** Standard BLE profiles, passive sensors, Custom Studio, Shortcuts, and MQTT run natively on OPNsense. Schlage Sense HAP-BLE (`aiohomekit`) requires Linux, Proxmox LXC, Docker, or macOS.
+
+### 4. Update or uninstall
+
+Both commands preserve your config in `/usr/local/etc/dieengs/`:
 
 ```sh
 sh /usr/local/dieengs/opnsense/install.sh --update

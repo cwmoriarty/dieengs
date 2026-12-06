@@ -1,0 +1,68 @@
+name: OPNsense Pkg Repo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "opnsense/**"
+      - "pyproject.toml"
+      - ".github/workflows/opnsense-repo.yml"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "opnsense-pkg-repo"
+  cancel-in-progress: false
+
+jobs:
+  publish-opnsense-repo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Determine package version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            PKG_VER="${GITHUB_REF#refs/tags/v}"
+          else
+            PKG_VER="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' pyproject.toml)"
+          fi
+          echo "version=${PKG_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and verify signed os-dieengs FreeBSD pkg repo
+        uses: vmactions/freebsd-vm@v1
+        env:
+          OPNSENSE_REPO_PRIVATE_KEY: ${{ secrets.OPNSENSE_REPO_PRIVATE_KEY }}
+          DIEENGS_PKG_VERSION: ${{ steps.ver.outputs.version }}
+        with:
+          release: "14.2"
+          usesh: true
+          envs: "OPNSENSE_REPO_PRIVATE_KEY DIEENGS_PKG_VERSION"
+          run: |
+            sh opnsense/pkg/build-repo.sh
+
+      - name: Publish signed catalog to opnsense-repo branch
+        run: |
+          WORK_DIR="$(mktemp -d)"
+          cp -R _site/opnsense/. "${WORK_DIR}/"
+          cd "${WORK_DIR}"
+          git init -b opnsense-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Publish signed OPNsense os-dieengs v${{ steps.ver.outputs.version }} repo"
+          git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" opnsense-repo:refs/heads/opnsense-repo
+
+      - name: Smoke-test live HTTPS catalog on raw.githubusercontent.com
+        run: |
+          sleep 3
+          BASE="https://raw.githubusercontent.com/${{ github.repository }}/opnsense-repo"
+          curl -fsSI "${BASE}/add-repo.sh"
+          curl -fsSI "${BASE}/FreeBSD:14:amd64/meta.conf"
+          curl -fsSI "${BASE}/FreeBSD:14:amd64/packagesite.pkg"
+          curl -fsSI "${BASE}/FreeBSD:14:amd64/os-dieengs-${{ steps.ver.outputs.version }}.pkg"

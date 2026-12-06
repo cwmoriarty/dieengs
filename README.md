@@ -78,7 +78,23 @@ Do not load `ng_ubt`. DieEngs uses Google's pure-Python Bumble BLE stack directl
 
 *(On plain FreeBSD without Python 3.11+, run `pkg install -y python311` first. OPNsense already includes Python.)*
 
-### 2. Run the 1-line installer as `root`
+### 2. Install via the signed OPNsense `pkg` repository (Recommended)
+
+Add the DieEngs signed repository as `root` over SSH:
+
+```sh
+fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/opnsense-repo/add-repo.sh | sh
+```
+
+Then install **`os-dieengs`** from the OPNsense Web UI (**System > Firmware > Plugins**) or run:
+
+```sh
+pkg install -y os-dieengs
+```
+
+To remove the custom repository later, run `fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/opnsense-repo/remove-repo.sh | sh`.
+
+### 2b. Or run the standalone 1-line installer
 
 ```sh
 fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/main/opnsense/install.sh | sh
@@ -91,7 +107,7 @@ fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/main/opnsense/in
   DIEENGS_PORT=8000 DIEENGS_BLE_ADAPTER="usb:0" sh
 ```
 
-What [opnsense/install.sh](opnsense/install.sh) sets up:
+What `os-dieengs` and [opnsense/install.sh](opnsense/install.sh) set up:
 
 1. Extracts any missing FreeBSD binary packages (`pydantic_core`) into an isolated venv at `/usr/local/dieengs/.venv` without changing OPNsense's `pkg` database or repos.
 2. Reads your OPNsense LAN IP from `/conf/config.xml` and binds only to LAN (never WAN) as an unprivileged `dieengs` user in group `operator`.

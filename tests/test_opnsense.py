@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -288,6 +289,16 @@ def test_freebsd_environment_inspection_and_opnsense_scripts() -> None:
         root / "opnsense/mvc/app/views/OPNsense/DieEngs/index.volt",
     ):
         assert path.is_file()
+
+    # Validate OPNsense custom pkg repo scripts and RSA public key fingerprint match
+    pkg_dir = root / "opnsense/pkg"
+    for script in sorted(pkg_dir.glob("*.sh")):
+        proc = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"POSIX sh -n failed on {script}: {proc.stderr}"
+
+    pub_sha256 = hashlib.sha256((pkg_dir / "repo.pub").read_bytes()).hexdigest()
+    assert pub_sha256 in (pkg_dir / "fingerprint").read_text(encoding="utf-8")
+    assert pub_sha256 in (pkg_dir / "add-repo.sh").read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio

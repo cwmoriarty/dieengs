@@ -21,8 +21,8 @@ jobs:
         run: |
           bash -n lxc/pve-create-lxc.sh lxc/install.sh
           shellcheck lxc/pve-create-lxc.sh lxc/install.sh
-          sh -n opnsense/install.sh opnsense/rc.d/dieengs
-          shellcheck -s sh opnsense/install.sh
+          sh -n opnsense/install.sh opnsense/rc.d/dieengs opnsense/pkg/*.sh
+          shellcheck -s sh opnsense/install.sh opnsense/pkg/*.sh
           if command -v php >/dev/null 2>&1; then
             php -l opnsense/plugins.inc.d/dieengs.inc
             php -l opnsense/mvc/app/controllers/OPNsense/DieEngs/IndexController.php

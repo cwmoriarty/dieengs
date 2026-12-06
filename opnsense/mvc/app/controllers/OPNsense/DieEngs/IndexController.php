@@ -22,11 +22,17 @@ class IndexController extends \OPNsense\Base\IndexController
                     $key = trim($key);
                     $val = trim($val, " \t\"'");
                     if ($key === 'DIEENGS_HOST') {
-                        $host = $val;
+                        if (filter_var($val, FILTER_VALIDATE_IP) !== false || preg_match('/^[A-Za-z0-9.-]{1,253}$/', $val) === 1) {
+                            $host = $val;
+                        }
                     } elseif ($key === 'DIEENGS_PORT') {
-                        $port = $val;
+                        if (ctype_digit($val) && (int)$val >= 1 && (int)$val <= 65535) {
+                            $port = $val;
+                        }
                     } elseif ($key === 'DIEENGS_BLE_ADAPTER') {
-                        $adapter = $val;
+                        if (preg_match('/^[A-Za-z0-9:._-]{1,64}$/', $val) === 1) {
+                            $adapter = $val;
+                        }
                     }
                 }
             }

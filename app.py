@@ -80,7 +80,7 @@ def create_app(
 
     fastapi_app = FastAPI(
         title="DieEngs BLE Bridge",
-        version="0.1.0",
+        version="0.1.1",
         description="Two-way BLE to HTTP and MQTT bridge",
         lifespan=lifespan,
     )

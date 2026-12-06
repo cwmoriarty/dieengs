@@ -1,10 +1,16 @@
 # DieEngs
 
-DieEngs is a small two-way Bluetooth to WiFi  ( HTTP and MQTT ) bridge, designed to replace the need for many proprietary "smart" hubs that do just that for their specific products. 
+DieEngs is a small two-way Bluetooth to Wi-Fi (HTTP and MQTT) bridge. It replaces single-vendor smart hubs on one local service.
 
 It runs in Docker, a Proxmox VE LXC container, or directly on an OPNsense / FreeBSD host with a USB Bluetooth dongle.
 
-Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.12 service. You can send GATT writes to SwitchBot bots, SOMA shades, desks, LED strips, and custom BLE hardware from one bridge.
+Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.11+ service. You can send GATT writes to SwitchBot devices, SOMA shades, Schlage Sense locks, desks, LED strips, and custom BLE hardware from one bridge.
+
+| Platform | Install method | Jump to |
+| :--- | :--- | :--- |
+| **OPNsense / FreeBSD** | Signed `os-dieengs` `pkg` repo or 1-line `fetch` script | [OPNsense / FreeBSD](#quick-start-opnsense--freebsd) |
+| **Proxmox VE** | Automated Debian 12 LXC script (`pve-create-lxc.sh`) | [Proxmox VE LXC](#quick-start-proxmox-ve-lxc) |
+| **Linux / Docker** | Prebuilt `ghcr.io/cwmoriarty/dieengs:latest` (`amd64`/`arm64`) | [Docker](#quick-start-docker) |
 
 ---
 
@@ -261,6 +267,14 @@ pytest -v
 ```
 
 4. Open a pull request with your YAML file, or open a **Share a BLE Device Capture** issue if you do not use Git.
+
+---
+
+## Security and remote access
+
+- **Always set `DIEENGS_API_KEY`:** Both the LXC and OPNsense installers generate a random token automatically and store it in `0600` config files.
+- **Keep DieEngs on your LAN:** DieEngs serves plain HTTP for local speed and Apple Shortcuts compatibility. Do not forward port `8000` to the internet.
+- **For remote control:** Connect over WireGuard or Tailscale, or put DieEngs behind a TLS reverse proxy (such as OPNsense Caddy, HAProxy, or Nginx).
 
 ---
 

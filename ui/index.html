@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#0058b8">
+  <meta name="theme-color" content="#2d6a4f">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="DieEngs">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -28,10 +28,14 @@
       --border-dark: #6e717a;
       --hairline-light: rgba(23, 23, 23, 0.09);
       --hairline-dark: rgba(237, 237, 239, 0.09);
-      --accent-light: #0058b8;
-      --accent-dark: #66aeff;
+      --accent-light: #2d6a4f;
+      --accent-dark: #74c69d;
+      --accent-hover-light: #23533d;
+      --accent-hover-dark: #8fd4b2;
+      --accent-soft-light: rgba(45, 106, 79, 0.11);
+      --accent-soft-dark: rgba(116, 198, 157, 0.14);
       --accent-ink-light: #ffffff;
-      --accent-ink-dark: #071629;
+      --accent-ink-dark: #0c1f17;
       --ok-light: #15803d;
       --ok-dark: #4cc38a;
       --ok-bg-light: #eaf6ee;
@@ -58,6 +62,8 @@
       --border: var(--border-light);
       --hairline: var(--hairline-light);
       --accent: var(--accent-light);
+      --accent-hover: var(--accent-hover-light);
+      --accent-soft: var(--accent-soft-light);
       --accent-ink: var(--accent-ink-light);
       --ok: var(--ok-light);
       --ok-bg: var(--ok-bg-light);
@@ -86,6 +92,8 @@
         --border: var(--border-dark);
         --hairline: var(--hairline-dark);
         --accent: var(--accent-dark);
+        --accent-hover: var(--accent-hover-dark);
+        --accent-soft: var(--accent-soft-dark);
         --accent-ink: var(--accent-ink-dark);
         --ok: var(--ok-dark);
         --ok-bg: var(--ok-bg-dark);
@@ -109,6 +117,8 @@
         --border: light-dark(var(--border-light), var(--border-dark));
         --hairline: light-dark(var(--hairline-light), var(--hairline-dark));
         --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+        --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
         --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
         --ok: light-dark(var(--ok-light), var(--ok-dark));
         --ok-bg: light-dark(var(--ok-bg-light), var(--ok-bg-dark));
@@ -289,8 +299,7 @@
     }
 
     button.primary:hover:not(:disabled) {
-      opacity: 0.92;
-      background-color: var(--accent);
+      background-color: var(--accent-hover);
     }
 
     button.danger {
@@ -923,6 +932,7 @@
 
       <div class="header-actions">
         <button type="button" id="btn-open-auth" class="compact" hidden>API key</button>
+        <button type="button" id="btn-open-hk-pair">Pair HomeKit lock</button>
         <button type="button" id="btn-open-studio">Custom device</button>
         <button type="button" id="btn-scan" class="primary">Scan nearby</button>
       </div>
@@ -1479,6 +1489,12 @@
     </div>
     <p id="remove-dialog-desc" class="section-sub"></p>
     <form method="dialog" id="remove-form" aria-labelledby="remove-dialog-title">
+      <div id="remove-unpair-wrap" class="field" style="margin-block-start: 0.75rem;" hidden>
+        <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: 400; cursor: pointer;">
+          <input type="checkbox" id="remove-unpair-hk" checked style="width: auto; min-height: auto;">
+          <span>Also unpair lock and delete stored HomeKit key</span>
+        </label>
+      </div>
       <div class="dialog-actions">
         <button type="submit" value="cancel" autofocus>Cancel</button>
         <button type="submit" value="delete" class="danger">Remove device</button>
@@ -1576,6 +1592,8 @@
         scannedDevices: [],
         filterQuery: "",
         pendingRemoveName: "",
+        pendingRemoveMac: "",
+        pendingRemoveIsHomeKit: false,
         setupEditMode: false,
         integrateContext: null,
       };
@@ -1626,8 +1644,13 @@
           dialog.returnValue = "";
           if (dialog.id === "remove-dialog" && val === "delete" && state.pendingRemoveName) {
             const target = state.pendingRemoveName;
+            const targetMac = state.pendingRemoveMac;
+            const shouldUnpair =
+              state.pendingRemoveIsHomeKit && document.getElementById("remove-unpair-hk").checked;
             state.pendingRemoveName = "";
-            void performRemoveDevice(target);
+            state.pendingRemoveMac = "";
+            state.pendingRemoveIsHomeKit = false;
+            void performRemoveDevice(target, shouldUnpair ? targetMac : "");
           }
         });
       }
@@ -2261,6 +2284,11 @@
           });
           delBtn.addEventListener("click", () => {
             state.pendingRemoveName = name;
+            state.pendingRemoveMac = entry.mac;
+            state.pendingRemoveIsHomeKit = entry.driver === "homekit_ble_lock";
+            const unpairWrap = document.getElementById("remove-unpair-wrap");
+            unpairWrap.hidden = !state.pendingRemoveIsHomeKit;
+            document.getElementById("remove-unpair-hk").checked = true;
             document.getElementById("remove-dialog-desc").textContent =
               `Remove ${headingText} (${name}, ${entry.mac})?`;
             openModal("remove-dialog");
@@ -2292,10 +2320,20 @@
         container.append(grid);
       };
 
-      const performRemoveDevice = async (deviceName) => {
+      const performRemoveDevice = async (deviceName, unpairMac = "") => {
         try {
+          if (unpairMac) {
+            try {
+              await apiFetch(`/homekit/pairings/${encodeURIComponent(unpairMac)}`, { method: "DELETE" });
+            } catch (unpairErr) {
+              console.warn("HomeKit unpair skipped during remove:", unpairErr);
+            }
+          }
           await apiFetch(`/devices/${encodeURIComponent(deviceName)}`, { method: "DELETE" });
-          showBanner(`Removed ${deviceName}`, "ok");
+          showBanner(
+            unpairMac ? `Removed and unpaired ${deviceName}` : `Removed ${deviceName}`,
+            "ok"
+          );
           await loadCoreData();
           for (const dev of state.scannedDevices) {
             if (dev.fingerprint.already_registered === deviceName) {
@@ -2733,15 +2771,19 @@
 
       const openHomeKitPairDialog = (item) => {
         setDialogAlert("hk-dialog-alert", "");
-        const fp = item.fingerprint || {};
-        document.getElementById("hk-detected-summary").textContent =
-          `Pair ${fp.product || "HomeKit BLE lock"} (${item.mac}) locally using its 8-digit HomeKit setup code.`;
+        const fp = (item && item.fingerprint) || {};
+        const mac = (item && item.mac) || "";
+        document.getElementById("hk-detected-summary").textContent = mac
+          ? `Pair ${fp.product || "HomeKit BLE lock"} (${mac}) locally using its 8-digit HomeKit setup code.`
+          : "Pair a Schlage Sense, Level, or HomeKit BLE lock locally using its MAC address and 8-digit HomeKit code.";
         document.getElementById("hk-code").value = "";
         document.getElementById("hk-desc").value = fp.product || "Front door lock";
         document.getElementById("hk-name").value = fp.suggested_name || slugify(fp.product || "front_door_lock");
-        document.getElementById("hk-mac").value = item.mac || "";
+        document.getElementById("hk-mac").value = mac;
         openModal("homekit-pair-dialog");
       };
+
+      document.getElementById("btn-open-hk-pair").addEventListener("click", () => openHomeKitPairDialog(null));
 
       document.getElementById("homekit-pair-form").addEventListener("submit", async (e) => {
         e.preventDefault();

@@ -64,7 +64,7 @@ _UI_SECURITY_HEADERS = {
 }
 _PWA_ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-    '<rect width="64" height="64" rx="16" fill="#0058b8"/>'
+    '<rect width="64" height="64" rx="16" fill="#2d6a4f"/>'
     '<polyline points="20 20 44 44 32 56 32 8 44 20 20 44" '
     'fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>'
     "</svg>"
@@ -269,7 +269,7 @@ async def pwa_manifest() -> JSONResponse:
             "start_url": "/",
             "display": "standalone",
             "background_color": "#131416",
-            "theme_color": "#0058b8",
+            "theme_color": "#2d6a4f",
             "icons": [
                 {
                     "src": "/icon.svg",

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DieEngs OPNsense Package Repository</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1.25rem; line-height: 1.55; color: #1c1917; }
+  pre { background: #f4f4f5; padding: 1rem; border-radius: 8px; overflow-x: auto; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  a { color: #2d6a4f; }
+</style>
+</head>
+<body>
+  <h1>DieEngs OPNsense Repository</h1>
+  <p>Signed FreeBSD/OPNsense <code>pkg</code> repository for <strong>os-dieengs</strong> (v0.1.3).</p>
+  <h2>1. Add the repository on OPNsense (SSH as root)</h2>
+  <pre><code>fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/opnsense-repo/add-repo.sh | sh</code></pre>
+  <h2>2. Install the plugin</h2>
+  <p>Open <strong>System &gt; Firmware &gt; Plugins</strong> and click <strong>+</strong> next to <code>os-dieengs</code>, or run:</p>
+  <pre><code>pkg install -y os-dieengs</code></pre>
+  <h2>Artifacts</h2>
+  <ul>
+    <li><a href="add-repo.sh">add-repo.sh</a> · <a href="remove-repo.sh">remove-repo.sh</a></li>
+    <li><a href="repo.pub">repo.pub</a> · <a href="fingerprint">fingerprint</a></li>
+    <li>Source &amp; docs: <a href="https://github.com/cwmoriarty/dieengs">github.com/cwmoriarty/dieengs</a></li>
+  </ul>
+</body>
+</html>

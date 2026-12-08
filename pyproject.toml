@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dieengs"
-version = "0.1.2"
+version = "0.1.3"
 description = "Lightweight, community-extensible two-way BLE to Wi-Fi/HTTP/MQTT bridge"
 readme = "README.md"
 requires-python = ">=3.11"

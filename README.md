@@ -35,6 +35,7 @@ Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-
 3. Click **Test** to pulse a ready device (like SwitchBot, SOMA, AM43, IDÅSEN, or Govee). Click **Set up** to save it.
 4. For unknown hardware, click **Inspect and build profile** to list writable GATT characteristics, test hex bytes, and save YAML.
 5. Click **Shortcuts and API** on any saved device card to copy ready-to-use Apple Shortcuts, `curl`, and MQTT snippets.
+6. Click **Backup** in the header to export or restore devices, custom YAML profiles, Shortcut links, scenes, and schedules as one JSON file.
 
 ---
 
@@ -130,7 +131,7 @@ service dieengs status        # or: configctl dieengs status
 ```
 
 - **Firewall access:** DieEngs binds only to your LAN IP. If your LAN rules block traffic to `This Firewall`, add a LAN pass rule for TCP `8000` to `LAN address`.
-- **Multiple USB dongles:** Set `DIEENGS_BLE_ADAPTER=usb:VID:PID` in `/usr/local/etc/dieengs/dieengs.env`, then run `service dieengs restart`.
+- **Multiple USB dongles and MQTT:** Edit port, USB adapter (`usb:VID:PID`), and MQTT settings under **Services > DieEngs BLE Bridge** in OPNsense, or edit `/usr/local/etc/dieengs/dieengs.env` and run `service dieengs restart`. Settings in the OPNsense page save to `config.xml`.
 - **HomeKit BLE on OPNsense:** If FreeBSD's `orjson` package is available, the installer enables `aiohomekit` over the Bumble Bleak shim. Schlage Sense locks then work on OPNsense too.
 
 ### 4. Update or uninstall

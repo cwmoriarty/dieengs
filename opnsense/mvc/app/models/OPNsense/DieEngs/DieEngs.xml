@@ -1,0 +1,71 @@
+<model>
+    <mount>//OPNsense/dieengs</mount>
+    <version>1.0.0</version>
+    <description>DieEngs BLE Bridge configuration</description>
+    <items>
+        <general>
+            <enabled type="BooleanField">
+                <Default>1</Default>
+                <Required>Y</Required>
+            </enabled>
+            <host type="TextField">
+                <Default/>
+                <Required>N</Required>
+                <Mask>/^$|^[0-9A-Fa-f:.]{1,64}$|^[A-Za-z0-9.-]{1,253}$/</Mask>
+                <ValidationMessage>Enter a valid IPv4/IPv6 address, hostname, or leave blank to bind to your LAN IP.</ValidationMessage>
+            </host>
+            <port type="PortField">
+                <Default>8000</Default>
+                <Required>Y</Required>
+            </port>
+            <ble_adapter type="TextField">
+                <Default>usb:0</Default>
+                <Required>Y</Required>
+                <Mask>/^(usb|pyusb):([0-9]{1,3}|[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})$/</Mask>
+                <ValidationMessage>Enter a USB adapter such as usb:0 or usb:0b05:190e.</ValidationMessage>
+            </ble_adapter>
+            <mqtt_enabled type="BooleanField">
+                <Default>0</Default>
+                <Required>Y</Required>
+            </mqtt_enabled>
+            <mqtt_host type="TextField">
+                <Default/>
+                <Required>N</Required>
+                <Mask>/^$|^[A-Za-z0-9._:-]{1,253}$/</Mask>
+                <ValidationMessage>Enter a valid MQTT broker hostname or IP address.</ValidationMessage>
+            </mqtt_host>
+            <mqtt_port type="PortField">
+                <Default>1883</Default>
+                <Required>Y</Required>
+            </mqtt_port>
+            <mqtt_username type="TextField">
+                <Default/>
+                <Required>N</Required>
+            </mqtt_username>
+            <mqtt_password type="TextField">
+                <Default/>
+                <Required>N</Required>
+            </mqtt_password>
+            <mqtt_tls type="BooleanField">
+                <Default>0</Default>
+                <Required>Y</Required>
+            </mqtt_tls>
+            <mqtt_prefix type="TextField">
+                <Default>dieengs</Default>
+                <Required>Y</Required>
+                <Mask>/^[A-Za-z0-9_\/-]{1,64}$/</Mask>
+                <ValidationMessage>Use letters, numbers, underscores, hyphens, or slashes.</ValidationMessage>
+            </mqtt_prefix>
+            <log_level type="OptionField">
+                <Default>INFO</Default>
+                <Required>Y</Required>
+                <OptionValues>
+                    <DEBUG>DEBUG</DEBUG>
+                    <INFO>INFO</INFO>
+                    <WARNING>WARNING</WARNING>
+                    <ERROR>ERROR</ERROR>
+                </OptionValues>
+            </log_level>
+        </general>
+    </items>
+</model>

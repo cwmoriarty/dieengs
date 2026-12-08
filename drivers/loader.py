@@ -211,6 +211,13 @@ class DriverRegistry:
     def list_metadata(self) -> list[DriverMetadata]:
         return [self._drivers[k].metadata() for k in sorted(self._drivers.keys())]
 
+    def list_custom_yaml_profiles(self) -> list[YamlDriverProfile]:
+        return [
+            drv.profile
+            for k in sorted(self._drivers.keys())
+            if isinstance((drv := self._drivers[k]), YamlDriver) and drv.custom
+        ]
+
     def __len__(self) -> int:
         return len(self._drivers)
 

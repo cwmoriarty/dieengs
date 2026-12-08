@@ -1,0 +1,74 @@
+<form>
+    <field>
+        <id>dieengs.general.enabled</id>
+        <label>Enable DieEngs Bridge</label>
+        <type>checkbox</type>
+        <help>Start the DieEngs Bluetooth LE bridge on boot and keep it running.</help>
+    </field>
+    <field>
+        <id>dieengs.general.host</id>
+        <label>Listen Address</label>
+        <type>text</type>
+        <help>Leave blank to bind automatically to your OPNsense LAN IP address.</help>
+    </field>
+    <field>
+        <id>dieengs.general.port</id>
+        <label>HTTP Port</label>
+        <type>text</type>
+        <help>TCP port for the DieEngs web dashboard and HTTP API (default: 8000).</help>
+    </field>
+    <field>
+        <id>dieengs.general.ble_adapter</id>
+        <label>USB Bluetooth Adapter</label>
+        <type>text</type>
+        <help>Bumble libusb selector: usb:0 for the first dongle, or usb:VID:PID (from usbconfig list).</help>
+    </field>
+    <field>
+        <id>dieengs.general.log_level</id>
+        <label>Log Level</label>
+        <type>dropdown</type>
+        <help>Verbosity written to /var/log/dieengs.log.</help>
+    </field>
+    <field>
+        <id>dieengs.general.mqtt_enabled</id>
+        <label>Enable MQTT Bridge</label>
+        <type>checkbox</type>
+        <help>Publish Home Assistant MQTT Discovery topics and accept MQTT device commands.</help>
+    </field>
+    <field>
+        <id>dieengs.general.mqtt_host</id>
+        <label>MQTT Broker Host</label>
+        <type>text</type>
+        <help>Hostname or IP address of your MQTT broker (for example 192.168.1.50).</help>
+    </field>
+    <field>
+        <id>dieengs.general.mqtt_port</id>
+        <label>MQTT Port</label>
+        <type>text</type>
+        <help>MQTT TCP port (default: 1883, or 8883 when TLS is enabled).</help>
+    </field>
+    <field>
+        <id>dieengs.general.mqtt_username</id>
+        <label>MQTT Username</label>
+        <type>text</type>
+        <help>Optional broker username.</help>
+    </field>
+    <field>
+        <id>dieengs.general.mqtt_password</id>
+        <label>MQTT Password</label>
+        <type>password</type>
+        <help>Optional broker password.</help>
+    </field>
+    <field>
+        <id>dieengs.general.mqtt_tls</id>
+        <label>MQTT TLS</label>
+        <type>checkbox</type>
+        <help>Connect to the MQTT broker using TLS.</help>
+    </field>
+    <field>
+        <id>dieengs.general.mqtt_prefix</id>
+        <label>MQTT Topic Prefix</label>
+        <type>text</type>
+        <help>Base MQTT topic prefix (default: dieengs).</help>
+    </field>
+</form>

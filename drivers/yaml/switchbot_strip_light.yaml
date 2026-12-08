@@ -1,0 +1,50 @@
+id: switchbot_strip_light
+name: SwitchBot LED Strip Light
+vendor: SwitchBot
+model: WoStrip
+description: Controls a SwitchBot LED Strip Light over BLE GATT (on, off, brightness, and RGB color).
+characteristic_uuid: "cba20002-224d-11e6-9fb8-0002a5d5c51b"
+response: false
+match:
+  name_prefixes: ["WoStrip"]
+  service_data_prefixes:
+    "0000fd3d-0000-1000-8000-00805f9b34fb": ["72", "f2"]
+commands:
+  on:
+    description: Turn the LED strip ON
+    payload_hex: "570f490101"
+  off:
+    description: Turn the LED strip OFF
+    payload_hex: "570f490102"
+  brightness:
+    description: Set strip brightness (1-100%)
+    template_hex: "570f490114{brightness:02x}"
+    params:
+      brightness:
+        type: int
+        description: Brightness percentage (1-100)
+        min: 1
+        max: 100
+        default: 100
+  color:
+    description: Set strip RGB color (0-255 per channel at 100% brightness)
+    template_hex: "570f49011264{r:02x}{g:02x}{b:02x}"
+    params:
+      r:
+        type: int
+        description: Red channel (0-255)
+        min: 0
+        max: 255
+        default: 255
+      g:
+        type: int
+        description: Green channel (0-255)
+        min: 0
+        max: 255
+        default: 180
+      b:
+        type: int
+        description: Blue channel (0-255)
+        min: 0
+        max: 255
+        default: 100

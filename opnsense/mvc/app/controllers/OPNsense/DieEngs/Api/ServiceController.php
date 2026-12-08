@@ -47,4 +47,14 @@ class ServiceController extends ApiControllerBase
         }
         return ['status' => 'failed'];
     }
+
+    public function reconfigureAction()
+    {
+        if ($this->request->isPost()) {
+            $backend = new Backend();
+            $out = trim((string)$backend->configdRun('dieengs reconfigure'));
+            return ['status' => ($out === 'OK' ? 'ok' : 'failed'), 'response' => $out];
+        }
+        return ['status' => 'failed'];
+    }
 }

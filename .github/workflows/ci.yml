@@ -25,8 +25,10 @@ jobs:
           shellcheck -s sh opnsense/install.sh opnsense/pkg/*.sh
           if command -v php >/dev/null 2>&1; then
             php -l opnsense/plugins.inc.d/dieengs.inc
+            php -l opnsense/mvc/app/models/OPNsense/DieEngs/DieEngs.php
             php -l opnsense/mvc/app/controllers/OPNsense/DieEngs/IndexController.php
             php -l opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/ServiceController.php
+            php -l opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/SettingsController.php
           fi
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install ".[dev]"

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -40,7 +41,7 @@ from drivers.base import (
     UnknownCommandError,
     UnknownDriverError,
 )
-from drivers.loader import delete_custom_yaml_driver, save_custom_yaml_driver
+from drivers.loader import YamlDriver, delete_custom_yaml_driver, save_custom_yaml_driver
 from drivers.schema import YamlDriverProfile
 
 logger = logging.getLogger(__name__)
@@ -155,6 +156,16 @@ class SaveScheduleRequest(ScheduleEntry):
 
 class ToggleScheduleRequest(BaseModel):
     enabled: bool
+
+
+class BackupImportRequest(BaseModel):
+    schema_version: int = Field(default=1, ge=1, le=1)
+    replace: bool = False
+    devices: dict[str, DeviceEntry] = Field(default_factory=dict)
+    webhooks: dict[str, WebhookEntry] = Field(default_factory=dict)
+    scenes: dict[str, SceneEntry] = Field(default_factory=dict)
+    schedules: dict[str, ScheduleEntry] = Field(default_factory=dict)
+    custom_drivers: list[YamlDriverProfile] = Field(default_factory=list)
 
 
 class HomeKitPairRequest(BaseModel):
@@ -886,3 +897,133 @@ async def trigger_device(
         attempts=result.attempts,
         duration_ms=result.duration_ms,
     )
+
+
+@router.get("/backup/export", dependencies=[Depends(require_api_key)])
+async def export_backup(request: Request) -> dict[str, Any]:
+    """Export devices, automations, and custom YAML drivers (never API keys or HomeKit keys)."""
+    driver_registry = request.app.state.driver_registry
+    device_registry = request.app.state.device_registry
+    snapshot = device_registry.export_snapshot()
+    custom_drivers = [
+        profile.model_dump(exclude_none=True)
+        for profile in driver_registry.list_custom_yaml_profiles()
+    ]
+    return {
+        "format": "dieengs-backup",
+        "schema_version": 1,
+        "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        **snapshot,
+        "custom_drivers": custom_drivers,
+    }
+
+
+@router.post(
+    "/backup/import",
+    dependencies=[Depends(verify_same_origin), Depends(require_api_key)],
+)
+async def import_backup(body: BackupImportRequest, request: Request) -> dict[str, Any]:
+    """Validate and restore devices, automations, and custom YAML drivers from a backup JSON."""
+    driver_registry = request.app.state.driver_registry
+    device_registry = request.app.state.device_registry
+    custom_dir: Path = request.app.state.custom_drivers_dir
+
+    # 1. Validate custom YAML profiles and build candidate driver table before mutating anything
+    seen_custom: set[str] = set()
+    candidate_drivers: dict[str, Any] = {}
+    for meta in driver_registry.list_metadata():
+        drv = driver_registry.get(meta.id)
+        if body.replace and drv.custom and drv.tier == "yaml":
+            continue
+        candidate_drivers[meta.id] = drv
+
+    for profile in body.custom_drivers:
+        if profile.id in seen_custom:
+            raise HTTPException(
+                status_code=_HTTP_422,
+                detail=f"Duplicate custom driver id '{profile.id}' in backup.",
+            )
+        seen_custom.add(profile.id)
+        if driver_registry.has(profile.id):
+            existing = driver_registry.get(profile.id)
+            if not existing.custom or existing.tier != "yaml":
+                raise HTTPException(
+                    status_code=_HTTP_422,
+                    detail=(
+                        f"Backup custom driver '{profile.id}' conflicts with a built-in or Python plugin driver."
+                    ),
+                )
+        candidate = YamlDriver(profile)
+        candidate.custom = True
+        candidate_drivers[profile.id] = candidate
+
+    try:
+        staged_devices, staged_webhooks, staged_scenes, staged_schedules = (
+            device_registry.validate_and_stage_import(
+                devices=body.devices,
+                webhooks=body.webhooks,
+                scenes=body.scenes,
+                schedules=body.schedules,
+                replace=body.replace,
+                driver_lookup=candidate_drivers,
+            )
+        )
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+
+    # 2. Persist custom YAML drivers, then commit devices.yaml atomically
+    prior_custom_ids = {p.id for p in driver_registry.list_custom_yaml_profiles()}
+    prior_devices = device_registry.list_devices()
+    try:
+        for profile in body.custom_drivers:
+            saved_drv, _ = save_custom_yaml_driver(custom_dir, profile)
+            driver_registry.register(saved_drv, allow_replace=True)
+
+        device_registry.commit_import(
+            staged_devices,
+            staged_webhooks,
+            staged_scenes,
+            staged_schedules,
+        )
+
+        if body.replace:
+            for stale_id in sorted(prior_custom_ids - seen_custom):
+                try:
+                    delete_custom_yaml_driver(custom_dir, stale_id)
+                except Exception:
+                    logger.debug("Ignoring cleanup error for stale custom driver '%s'", stale_id)
+                if driver_registry.has(stale_id):
+                    driver_registry.unregister(stale_id)
+    except Exception as exc:
+        raise _map_execution_error(exc) from exc
+
+    mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
+    if mqtt_bridge is not None:
+        if body.replace:
+            for old_name, old_entry in prior_devices.items():
+                if old_name not in staged_devices and driver_registry.has(old_entry.driver):
+                    await mqtt_bridge.clear_device_discovery(
+                        old_name, old_entry, driver_registry.get(old_entry.driver).metadata()
+                    )
+        for name, entry in staged_devices.items():
+            await mqtt_bridge.sync_device_discovery(
+                name, entry, driver_registry.get(entry.driver).metadata()
+            )
+
+    return {
+        "status": "ok",
+        "replace": body.replace,
+        "imported": {
+            "custom_drivers": len(body.custom_drivers),
+            "devices": len(body.devices),
+            "webhooks": len(body.webhooks),
+            "scenes": len(body.scenes),
+            "schedules": len(body.schedules),
+        },
+        "totals": {
+            "devices": len(staged_devices),
+            "webhooks": len(staged_webhooks),
+            "scenes": len(staged_scenes),
+            "schedules": len(staged_schedules),
+        },
+    }

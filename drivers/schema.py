@@ -163,15 +163,16 @@ class YamlParamSpec(BaseModel):
 
         if encoded_int < 0:
             raise ValueError(f"Encoded integer value {encoded_int} cannot be negative.")
-        effective_fmt = fmt or "02x"
+        effective_fmt = fmt or "x"
         rendered = format(encoded_int, effective_fmt)
-        width_digits = "".join(ch for ch in effective_fmt if ch.isdigit())
-        if width_digits:
-            width = int(width_digits)
-            if len(rendered) > width:
-                raise ValueError(
-                    f"Encoded value {encoded_int} (0x{rendered}) exceeds :{effective_fmt} hex width ({width} nibbles)."
-                )
+        if fmt:
+            width_digits = "".join(ch for ch in fmt if ch.isdigit())
+            if width_digits:
+                width = int(width_digits)
+                if len(rendered) > width:
+                    raise ValueError(
+                        f"Encoded value {encoded_int} (0x{rendered}) exceeds :{fmt} hex width ({width} nibbles)."
+                    )
         return rendered
 
     def _encode_bool(self, raw_value: Any, *, fmt: str | None) -> str:

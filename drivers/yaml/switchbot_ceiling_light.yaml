@@ -1,0 +1,38 @@
+id: switchbot_ceiling_light
+name: SwitchBot Ceiling Light
+vendor: SwitchBot
+model: WoCeiling / WoCeiling Pro
+description: Controls a SwitchBot Ceiling Light or Ceiling Light Pro over BLE GATT (on, off, brightness, and color temperature).
+characteristic_uuid: "cba20002-224d-11e6-9fb8-0002a5d5c51b"
+response: false
+match:
+  name_prefixes: ["WoCeiling"]
+  service_data_prefixes:
+    "0000fd3d-0000-1000-8000-00805f9b34fb": ["71", "f1", "6e", "ee"]
+commands:
+  on:
+    description: Turn the ceiling light ON
+    payload_hex: "570f540101ff01ffff"
+  off:
+    description: Turn the ceiling light OFF
+    payload_hex: "570f540102ff01ffff"
+  brightness:
+    description: Set ceiling light brightness (1-100% at neutral 4000K)
+    template_hex: "570f540101ff01{brightness:02x}0fa0"
+    params:
+      brightness:
+        type: int
+        description: Brightness percentage (1-100)
+        min: 1
+        max: 100
+        default: 100
+  color_temp:
+    description: Set ceiling light color temperature (2700-6500K at 100% brightness)
+    template_hex: "570f540101ff0164{kelvin:04x}"
+    params:
+      kelvin:
+        type: int
+        description: Color temperature in Kelvin (2700-6500)
+        min: 2700
+        max: 6500
+        default: 4000

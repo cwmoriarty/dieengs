@@ -519,5 +519,119 @@ class DeviceRegistry:
     def list_devices(self) -> dict[str, DeviceEntry]:
         return {k: self._devices[k] for k in sorted(self._devices.keys())}
 
+    def export_snapshot(self) -> dict[str, Any]:
+        """Return a JSON-serializable snapshot of devices, webhooks, scenes, and schedules."""
+        return {
+            "devices": {k: self._devices[k].model_dump() for k in sorted(self._devices.keys())},
+            "webhooks": {k: self._webhooks[k].model_dump() for k in sorted(self._webhooks.keys())},
+            "scenes": {k: self._scenes[k].model_dump() for k in sorted(self._scenes.keys())},
+            "schedules": {k: self._schedules[k].model_dump() for k in sorted(self._schedules.keys())},
+        }
+
+    def validate_and_stage_import(
+        self,
+        *,
+        devices: dict[str, DeviceEntry],
+        webhooks: dict[str, WebhookEntry],
+        scenes: dict[str, SceneEntry],
+        schedules: dict[str, ScheduleEntry],
+        replace: bool = False,
+        driver_lookup: dict[str, Any] | None = None,
+    ) -> tuple[
+        dict[str, DeviceEntry],
+        dict[str, WebhookEntry],
+        dict[str, SceneEntry],
+        dict[str, ScheduleEntry],
+    ]:
+        """Validate a full backup import before any disk or memory mutation."""
+        if driver_lookup is None and self._driver_registry is None:
+            raise RuntimeError("DeviceRegistry has no DriverRegistry attached.")
+
+        def _get_driver(driver_id: str) -> Any:
+            if driver_lookup is not None:
+                drv = driver_lookup.get(driver_id)
+                if drv is None:
+                    raise UnknownDeviceError(f"Unknown driver '{driver_id}' referenced in backup.")
+                return drv
+            if self._driver_registry is None:
+                raise RuntimeError("DeviceRegistry has no DriverRegistry attached.")
+            return self._driver_registry.get(driver_id)
+
+        staged_devices = {} if replace else dict(self._devices)
+        for raw_name, entry in devices.items():
+            clean_name = validate_device_slug(raw_name)
+            _get_driver(entry.driver)
+            staged_devices[clean_name] = entry
+
+        def _validate_cmd(dev_name: str, command: str, params: dict[str, Any] | None) -> str:
+            clean_dev = dev_name.strip().lower()
+            dev_entry = staged_devices.get(clean_dev)
+            if dev_entry is None:
+                raise UnknownDeviceError(
+                    f"Backup references unknown device '{clean_dev}'."
+                )
+            drv = _get_driver(dev_entry.driver)
+            merged = dict(dev_entry.default_params)
+            if params:
+                merged.update(params)
+            drv.validate_command(command, merged or None)
+            return clean_dev
+
+        staged_webhooks = {} if replace else dict(self._webhooks)
+        for tok, wh in webhooks.items():
+            clean_tok = tok.strip()
+            if not re.match(r"^[A-Za-z0-9_-]{8,128}$", clean_tok):
+                raise ValueError(f"Invalid webhook token '{tok}' in backup.")
+            clean_dev = _validate_cmd(wh.device, wh.command, wh.params)
+            staged_webhooks[clean_tok] = WebhookEntry(
+                device=clean_dev,
+                command=wh.command,
+                params=wh.params,
+                label=wh.label,
+            )
+
+        staged_scenes = {} if replace else dict(self._scenes)
+        for raw_sc, sc in scenes.items():
+            clean_sc = validate_device_slug(raw_sc)
+            for step in sc.steps:
+                _validate_cmd(step.device, step.command, step.params)
+            staged_scenes[clean_sc] = sc
+
+        staged_schedules = {} if replace else dict(self._schedules)
+        for raw_sid, sh in schedules.items():
+            clean_sid = validate_device_slug(raw_sid)
+            if sh.target_type == "scene":
+                target_sc = sh.target.strip().lower()
+                if target_sc not in staged_scenes:
+                    raise UnknownDeviceError(
+                        f"Backup schedule '{clean_sid}' references unknown scene '{target_sc}'."
+                    )
+            else:
+                if not sh.command:
+                    raise ValueError(f"Backup schedule '{clean_sid}' is missing a device command.")
+                _validate_cmd(sh.target, sh.command, sh.params)
+            staged_schedules[clean_sid] = sh
+
+        return staged_devices, staged_webhooks, staged_scenes, staged_schedules
+
+    def commit_import(
+        self,
+        staged_devices: dict[str, DeviceEntry],
+        staged_webhooks: dict[str, WebhookEntry],
+        staged_scenes: dict[str, SceneEntry],
+        staged_schedules: dict[str, ScheduleEntry],
+    ) -> None:
+        """Persist validated backup state atomically to devices.yaml and swap into memory."""
+        self._persist_snapshot(
+            staged_devices,
+            webhooks=staged_webhooks,
+            scenes=staged_scenes,
+            schedules=staged_schedules,
+        )
+        self._devices = staged_devices
+        self._webhooks = staged_webhooks
+        self._scenes = staged_scenes
+        self._schedules = staged_schedules
+
     def __len__(self) -> int:
         return len(self._devices)

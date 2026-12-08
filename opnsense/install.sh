@@ -473,9 +473,14 @@ if [ -d /usr/local/opnsense/mvc/app ]; then
              /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs/Menu \
              /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs/ACL \
              /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api \
+             /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs/forms \
              /usr/local/opnsense/mvc/app/views/OPNsense/DieEngs
     install -m 0644 "${APP_DIR}/opnsense/plugins.inc.d/dieengs.inc" \
         /usr/local/etc/inc/plugins.inc.d/dieengs.inc
+    install -m 0644 "${APP_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/DieEngs.xml" \
+        /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs/DieEngs.xml
+    install -m 0644 "${APP_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/DieEngs.php" \
+        /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs/DieEngs.php
     install -m 0644 "${APP_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/Menu/Menu.xml" \
         /usr/local/opnsense/mvc/app/models/OPNsense/DieEngs/Menu/Menu.xml
     install -m 0644 "${APP_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/ACL/ACL.xml" \
@@ -484,6 +489,10 @@ if [ -d /usr/local/opnsense/mvc/app ]; then
         /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs/IndexController.php
     install -m 0644 "${APP_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/ServiceController.php" \
         /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/ServiceController.php
+    install -m 0644 "${APP_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/SettingsController.php" \
+        /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/SettingsController.php
+    install -m 0644 "${APP_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/forms/general.xml" \
+        /usr/local/opnsense/mvc/app/controllers/OPNsense/DieEngs/forms/general.xml
     install -m 0644 "${APP_DIR}/opnsense/mvc/app/views/OPNsense/DieEngs/index.volt" \
         /usr/local/opnsense/mvc/app/views/OPNsense/DieEngs/index.volt
     rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json
@@ -521,8 +530,8 @@ else
     echo "DieEngs service installed (check /var/log/dieengs.log if not yet listening)"
 fi
 echo "=================================================================="
-echo "Config file : ${ENV_FILE} (chmod 600)"
-echo "Devices YAML: ${CONFIG_DIR}/devices.yaml"
+echo "Config file : ${ENV_FILE} (root:${SERVICE_GROUP} 0640)"
+echo "Devices YAML: ${DATA_DIR}/devices.yaml"
 echo "BLE backend : bumble (${BLE_ADAPTER})"
 echo "Service     : service dieengs status | restart  (or: configctl dieengs status)"
 echo "Diagnostics : dieengs doctor"

@@ -45,6 +45,7 @@ class IndexController extends \OPNsense\Base\IndexController
         $this->view->dieengs_url_host = $urlHost;
         $this->view->dieengs_port = $port;
         $this->view->dieengs_adapter = $adapter;
+        $this->view->generalForm = $this->getForm('general');
         $this->view->pick('OPNsense/DieEngs/index');
     }
 }

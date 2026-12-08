@@ -946,6 +946,7 @@
 
       <div class="header-actions">
         <button type="button" id="btn-open-auth" class="compact" hidden>API key</button>
+        <button type="button" id="btn-open-backup" class="compact">Backup</button>
         <button type="button" id="btn-open-hk-pair">Pair HomeKit lock</button>
         <button type="button" id="btn-open-studio">Custom device</button>
         <button type="button" id="btn-scan" class="primary">Scan nearby</button>
@@ -1593,6 +1594,42 @@
       <div class="dialog-actions">
         <button type="button" data-close-dialog="schedule-dialog">Cancel</button>
         <button type="submit" class="primary" id="schedule-submit-btn">Save schedule</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 8. Backup & Restore Dialog -->
+  <dialog id="backup-dialog" closedby="any" aria-labelledby="backup-dialog-title">
+    <div class="dialog-head">
+      <h2 id="backup-dialog-title">Backup and restore</h2>
+      <button type="button" class="compact" data-close-dialog="backup-dialog" aria-label="Close backup dialog">Close</button>
+    </div>
+    <p class="section-sub">Export or restore saved devices, custom YAML profiles, Shortcut links, scenes, and schedules. Server API keys and HomeKit lock pairing keys stay on this host.</p>
+
+    <fieldset style="margin-block-start: 1rem;">
+      <legend>Export backup</legend>
+      <p class="hint">Downloads a single JSON file you can save or move to another DieEngs server.</p>
+      <button type="button" id="btn-export-backup" class="primary">Download backup (.json)</button>
+    </fieldset>
+
+    <form id="backup-import-form" action="/backup/import" method="POST" aria-labelledby="backup-dialog-title">
+      <fieldset>
+        <legend>Restore from backup</legend>
+        <div class="field">
+          <label for="backup-file-input">Backup JSON file <span aria-hidden="true">*</span></label>
+          <input type="file" id="backup-file-input" name="backup_file" accept=".json,application/json" required>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="backup-replace-mode" name="replace">
+          <span>Replace existing devices, custom profiles, and automations (unchecked merges into current config)</span>
+        </label>
+      </fieldset>
+
+      <div id="backup-dialog-alert" class="dialog-alert" role="alert" hidden></div>
+
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="backup-dialog">Close</button>
+        <button type="submit" class="primary" id="btn-import-backup">Restore backup</button>
       </div>
     </form>
   </dialog>
@@ -3968,6 +4005,91 @@
           setDialogAlert("schedule-dialog-alert", err.message);
         } finally {
           submitBtn.disabled = false;
+        }
+      });
+
+      // --- Backup & Restore Dialog ---
+      document.getElementById("btn-open-backup").addEventListener("click", () => {
+        setDialogAlert("backup-dialog-alert", "");
+        document.getElementById("backup-import-form").reset();
+        openModal("backup-dialog");
+      });
+
+      document.getElementById("btn-export-backup").addEventListener("click", async () => {
+        setDialogAlert("backup-dialog-alert", "");
+        const btn = document.getElementById("btn-export-backup");
+        btn.disabled = true;
+        try {
+          const data = await apiFetch("/backup/export");
+          const blob = new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const stamp = new Date().toISOString().slice(0, 10);
+          const link = el("a", { href: url, download: `dieengs-backup-${stamp}.json` });
+          document.body.append(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showBanner("Downloaded DieEngs backup JSON.", "ok");
+        } catch (err) {
+          setDialogAlert("backup-dialog-alert", err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById("backup-import-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setDialogAlert("backup-dialog-alert", "");
+        const form = e.currentTarget;
+        if (!form.checkValidity()) {
+          form.reportValidity();
+          return;
+        }
+        const fileInput = document.getElementById("backup-file-input");
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) {
+          setDialogAlert("backup-dialog-alert", "Select a backup JSON file first.");
+          return;
+        }
+        const btn = document.getElementById("btn-import-backup");
+        btn.disabled = true;
+        btn.textContent = "Restoring…";
+        try {
+          const rawText = await file.text();
+          let parsed;
+          try {
+            parsed = JSON.parse(rawText);
+          } catch {
+            throw new Error("Selected file is not valid JSON.");
+          }
+          if (!parsed || typeof parsed !== "object") {
+            throw new Error("Backup file must contain a JSON object.");
+          }
+          const payload = {
+            schema_version: parsed.schema_version || 1,
+            replace: document.getElementById("backup-replace-mode").checked,
+            devices: parsed.devices || {},
+            webhooks: parsed.webhooks || {},
+            scenes: parsed.scenes || {},
+            schedules: parsed.schedules || {},
+            custom_drivers: Array.isArray(parsed.custom_drivers) ? parsed.custom_drivers : [],
+          };
+          const res = await apiFetch("/backup/import", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          document.getElementById("backup-dialog").close();
+          await loadCoreData();
+          const imp = res.imported || {};
+          showBanner(
+            `Restored ${plural(imp.devices || 0, "device")}, ${plural(imp.custom_drivers || 0, "custom profile")}, ${plural(imp.scenes || 0, "scene")}, and ${plural(imp.schedules || 0, "schedule")}.`,
+            "ok"
+          );
+        } catch (err) {
+          setDialogAlert("backup-dialog-alert", err.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Restore backup";
         }
       });
 

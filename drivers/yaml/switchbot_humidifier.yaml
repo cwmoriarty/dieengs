@@ -1,0 +1,31 @@
+id: switchbot_humidifier
+name: SwitchBot Humidifier
+vendor: SwitchBot
+model: WoHumi
+description: Controls a SwitchBot Ultrasonic Humidifier over BLE GATT (on, off, auto mode, or mist level).
+characteristic_uuid: "cba20002-224d-11e6-9fb8-0002a5d5c51b"
+response: false
+match:
+  name_prefixes: ["WoHumi"]
+  service_data_prefixes:
+    "0000fd3d-0000-1000-8000-00805f9b34fb": ["65", "e5"]
+commands:
+  on:
+    description: Turn the humidifier ON (auto mode)
+    payload_hex: "570f4381010180ffffffff"
+  off:
+    description: Turn the humidifier OFF
+    payload_hex: "570f4381010080ffffffff"
+  auto:
+    description: Switch humidifier to Auto mist mode
+    payload_hex: "570f4381010180ffffffff"
+  level:
+    description: Set manual mist output level (1-100%)
+    template_hex: "570f43810101{level:02x}ffffffff"
+    params:
+      level:
+        type: int
+        description: Mist efficiency percentage (1-100)
+        min: 1
+        max: 100
+        default: 50

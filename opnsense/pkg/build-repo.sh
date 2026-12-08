@@ -43,6 +43,7 @@ mkdir -p "${APP_STAGE}" \
          "${PREFIX_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/Menu" \
          "${PREFIX_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/ACL" \
          "${PREFIX_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api" \
+         "${PREFIX_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/forms" \
          "${PREFIX_DIR}/opnsense/mvc/app/views/OPNsense/DieEngs"
 
 for item in app.py cli.py config.py pyproject.toml devices.yaml devices.example.yaml api core drivers mqtt ui opnsense; do
@@ -55,6 +56,7 @@ find "${APP_STAGE}" -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null ||
 find "${APP_STAGE}" -type f -name '*.pyc' -delete 2>/dev/null || true
 chmod 0755 "${APP_STAGE}/opnsense/install.sh" \
            "${APP_STAGE}/opnsense/rc.d/dieengs" \
+           "${APP_STAGE}/opnsense/sync-config.py" \
            "${APP_STAGE}/opnsense/pkg/post-install.sh" \
            "${APP_STAGE}/opnsense/pkg/pre-deinstall.sh" \
            "${APP_STAGE}/opnsense/pkg/post-deinstall.sh"
@@ -78,6 +80,10 @@ install -m 0644 "${REPO_ROOT}/opnsense/actions_dieengs.conf" \
     "${PREFIX_DIR}/opnsense/service/conf/actions.d/actions_dieengs.conf"
 install -m 0644 "${REPO_ROOT}/opnsense/plugins.inc.d/dieengs.inc" \
     "${PREFIX_DIR}/etc/inc/plugins.inc.d/dieengs.inc"
+install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/models/OPNsense/DieEngs/DieEngs.xml" \
+    "${PREFIX_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/DieEngs.xml"
+install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/models/OPNsense/DieEngs/DieEngs.php" \
+    "${PREFIX_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/DieEngs.php"
 install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/models/OPNsense/DieEngs/Menu/Menu.xml" \
     "${PREFIX_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/Menu/Menu.xml"
 install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/models/OPNsense/DieEngs/ACL/ACL.xml" \
@@ -86,6 +92,10 @@ install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Inde
     "${PREFIX_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/IndexController.php"
 install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/ServiceController.php" \
     "${PREFIX_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/ServiceController.php"
+install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/SettingsController.php" \
+    "${PREFIX_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api/SettingsController.php"
+install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/controllers/OPNsense/DieEngs/forms/general.xml" \
+    "${PREFIX_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/forms/general.xml"
 install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/views/OPNsense/DieEngs/index.volt" \
     "${PREFIX_DIR}/opnsense/mvc/app/views/OPNsense/DieEngs/index.volt"
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import os
 import re
@@ -21,6 +22,7 @@ from core.ble_manager import (
     normalize_mac,
     normalize_uuid,
     parse_hex_payload,
+    validate_ble_adapter,
 )
 from drivers.base import BaseDriver, DriverLoadError
 from drivers.loader import DriverRegistry
@@ -52,6 +54,11 @@ class RawWriteRequest(BaseModel):
     connect_timeout: float | None = Field(default=None, gt=0, le=30.0)
     retries: int | None = Field(default=None, ge=0, le=5)
 
+    @field_validator("adapter")
+    @classmethod
+    def _validate_adapter(cls, value: str | None) -> str | None:
+        return validate_ble_adapter(value)
+
 
 async def execute_raw_write(ble_manager: BLEManager, req: RawWriteRequest) -> BleExecutionResult:
     """Validate and execute a Tier 1 raw GATT write."""
@@ -81,6 +88,11 @@ class DeviceEntry(BaseModel):
     @classmethod
     def _validate_mac(cls, value: str) -> str:
         return normalize_mac(value)
+
+    @field_validator("adapter")
+    @classmethod
+    def _validate_adapter(cls, value: str | None) -> str | None:
+        return validate_ble_adapter(value)
 
 
 def validate_device_slug(raw_name: str) -> str:
@@ -232,9 +244,22 @@ class DeviceRegistry:
                 logger.debug("Could not chmod temp devices file '%s'", tmp_name)
             try:
                 os.replace(tmp_name, self._devices_file)
-            except OSError:
+            except OSError as exc:
                 Path(tmp_name).unlink(missing_ok=True)
-                self._devices_file.write_text(yaml_text, encoding="utf-8")
+                if exc.errno not in {errno.EBUSY, errno.EXDEV}:
+                    raise
+                # Single-file Docker bind mounts can raise EBUSY/EXDEV on os.replace.
+                direct_fd = os.open(
+                    self._devices_file,
+                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                    0o600,
+                )
+                with os.fdopen(direct_fd, "w", encoding="utf-8") as handle:
+                    handle.write(yaml_text)
+                try:
+                    os.chmod(self._devices_file, 0o600)
+                except OSError:
+                    logger.debug("Could not chmod devices file '%s'", self._devices_file)
         except BaseException:
             Path(tmp_name).unlink(missing_ok=True)
             raise
@@ -272,7 +297,7 @@ class DeviceRegistry:
         merged = dict(resolved.entry.default_params)
         if params:
             merged.update(params)
-        resolved.driver.build_steps(command, merged or None)
+        resolved.driver.validate_command(command, merged or None)
         return resolved
 
     def remove_device(self, name: str) -> DeviceEntry:

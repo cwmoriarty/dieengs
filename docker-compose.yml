@@ -9,14 +9,13 @@ services:
       - NET_RAW
     volumes:
       - /run/dbus:/run/dbus:ro
-      - ./devices.yaml:/app/devices.yaml
-      - ./custom_drivers:/app/custom_drivers
+      - ./data:/data
     environment:
       DIEENGS_PORT: "8000"
-      # Optional HTTP Bearer auth:
+      DIEENGS_DEVICES_FILE: "/data/devices.yaml"
+      DIEENGS_EXTRA_DRIVERS_DIR: "/data/custom_drivers"
+      # Set a strong random token for HTTP Bearer auth:
       # DIEENGS_API_KEY: "change-me-to-a-long-random-token"
-      # Optional extra YAML/plugin directory:
-      # DIEENGS_EXTRA_DRIVERS_DIR: "/config/drivers"
       # Optional MQTT bridge:
       # DIEENGS_MQTT_HOST: "192.168.1.10"
       # DIEENGS_MQTT_PORT: "1883"

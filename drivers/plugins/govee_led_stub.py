@@ -52,8 +52,8 @@ class GoveeLedStubPlugin(BaseDriverPlugin):
             description=self.description,
             custom=self.custom,
             match=DriverMatchSpec(
-                name_prefixes=["Govee_", "ihoment_", "GBK_", "Minger_"],
-                manufacturer_ids=[34818],
+                name_prefixes=["Govee_H6", "ihoment_H6", "GBK_H6", "Minger_"],
+                service_uuids=["00010203-0405-0607-0809-0a0b0c0d1910"],
             ),
             commands={
                 "on": CommandDescriptor(description="Turn light on"),

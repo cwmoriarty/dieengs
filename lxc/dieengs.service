@@ -5,6 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=dieengs
+Group=dieengs
 WorkingDirectory=/opt/dieengs
 EnvironmentFile=-/etc/dieengs/dieengs.env
 ExecStart=/bin/sh -c 'exec /opt/dieengs/.venv/bin/uvicorn app:app --host "${DIEENGS_HOST:-0.0.0.0}" --port "${DIEENGS_PORT:-8000}"'

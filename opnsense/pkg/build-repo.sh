@@ -45,7 +45,7 @@ mkdir -p "${APP_STAGE}" \
          "${PREFIX_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/Api" \
          "${PREFIX_DIR}/opnsense/mvc/app/views/OPNsense/DieEngs"
 
-for item in app.py cli.py config.py pyproject.toml devices.example.yaml api core drivers mqtt ui opnsense; do
+for item in app.py cli.py config.py pyproject.toml devices.yaml devices.example.yaml api core drivers mqtt ui opnsense; do
     if [ -e "${REPO_ROOT}/${item}" ]; then
         cp -R "${REPO_ROOT}/${item}" "${APP_STAGE}/${item}"
     fi
@@ -93,7 +93,7 @@ install -m 0644 "${REPO_ROOT}/opnsense/mvc/app/views/OPNsense/DieEngs/index.volt
 PLIST_FILE="${TMP_WORK}/plist"
 (cd "${PREFIX_DIR}" && find . -type f -o -type l | sed 's|^\./||' | LC_ALL=C sort) > "${PLIST_FILE}"
 
-# 3. Prepare signing key if provided via environment
+# 3. Prepare signing key if provided via environment (fail closed when REQUIRE_SIGNING=1)
 SIGN_KEY_FILE=""
 if [ -n "${OPNSENSE_REPO_PRIVATE_KEY:-}" ]; then
     SIGN_KEY_FILE="${TMP_WORK}/repo.key"
@@ -102,6 +102,9 @@ if [ -n "${OPNSENSE_REPO_PRIVATE_KEY:-}" ]; then
     chmod 0600 "${SIGN_KEY_FILE}"
     umask 022
     chmod 0755 "${SIGN_SCRIPT}"
+elif [ "${REQUIRE_SIGNING:-0}" = "1" ]; then
+    echo "ERROR: OPNSENSE_REPO_PRIVATE_KEY is required when REQUIRE_SIGNING=1" >&2
+    exit 1
 fi
 
 # 4. Build os-dieengs package + pkg repo catalog for each OPNsense ABI

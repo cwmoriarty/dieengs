@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
+import struct
 import subprocess  # nosec B404
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,16 +16,8 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
-_BUMBLE_TRANSPORT_PREFIXES = (
-    "usb:",
-    "pyusb:",
-    "hci-socket:",
-    "tcp-client:",
-    "tcp-server:",
-    "udp:",
-    "serial:",
-    "android-netsim",
-)
+_BUMBLE_SAFE_TRANSPORT_RE = re.compile(r"^(usb|pyusb):([0-9]{1,3}|[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})$")
+_BUMBLE_TRANSPORT_PREFIXES = ("usb:", "pyusb:")
 
 # Standard Bluetooth Core Characteristic property bitmask
 _PROP_FLAGS: tuple[tuple[int, str], ...] = (
@@ -101,33 +96,52 @@ def parse_bumble_advertisement(advertisement: Any) -> tuple[Any, Any]:
     service_data: dict[str, bytes] = {}
 
     if data is not None and hasattr(data, "get_all"):
-        # 0x09 COMPLETE_LOCAL_NAME, 0x08 SHORTENED_LOCAL_NAME
+        # 0x09 COMPLETE_LOCAL_NAME, 0x08 SHORTENED_LOCAL_NAME (decode raw safely so non-UTF-8 beacons don't crash)
         for ad_type in (0x09, 0x08):
-            names = data.get_all(ad_type)
-            if names:
-                val = names[0]
-                local_name = val.decode("utf-8", errors="replace") if isinstance(val, bytes) else str(val)
-                break
+            try:
+                try:
+                    names = data.get_all(ad_type, raw=True)
+                except TypeError:
+                    names = data.get_all(ad_type)
+                if names:
+                    val = names[0]
+                    local_name = (
+                        val.decode("utf-8", errors="replace")
+                        if isinstance(val, (bytes, bytearray))
+                        else str(val)
+                    )
+                    break
+            except (UnicodeDecodeError, struct.error, ValueError):
+                continue
 
         # 16/32/128-bit service UUID lists (complete and incomplete)
         for ad_type in (0x02, 0x03, 0x04, 0x05, 0x06, 0x07):
-            for entry in data.get_all(ad_type):
-                uuids = entry if isinstance(entry, (list, tuple)) else [entry]
-                for u in uuids:
-                    service_uuids.append(_norm_uuid(u))
+            try:
+                for entry in data.get_all(ad_type):
+                    uuids = entry if isinstance(entry, (list, tuple)) else [entry]
+                    for u in uuids:
+                        service_uuids.append(_norm_uuid(u))
+            except (UnicodeDecodeError, struct.error, ValueError):
+                continue
 
         # 0xFF MANUFACTURER_SPECIFIC_DATA -> (company_id, payload)
-        for entry in data.get_all(0xFF):
-            if isinstance(entry, tuple) and len(entry) == 2:
-                company_id, payload = entry
-                manufacturer_data[int(company_id)] = bytes(payload)
+        try:
+            for entry in data.get_all(0xFF):
+                if isinstance(entry, tuple) and len(entry) == 2:
+                    company_id, payload = entry
+                    manufacturer_data[int(company_id)] = bytes(payload)
+        except (UnicodeDecodeError, struct.error, ValueError):
+            pass
 
         # 0x16 / 0x20 / 0x21 SERVICE_DATA_* -> (UUID, payload)
         for ad_type in (0x16, 0x20, 0x21):
-            for entry in data.get_all(ad_type):
-                if isinstance(entry, tuple) and len(entry) == 2:
-                    svc_uuid, payload = entry
-                    service_data[_norm_uuid(svc_uuid)] = bytes(payload)
+            try:
+                for entry in data.get_all(ad_type):
+                    if isinstance(entry, tuple) and len(entry) == 2:
+                        svc_uuid, payload = entry
+                        service_data[_norm_uuid(svc_uuid)] = bytes(payload)
+            except (UnicodeDecodeError, struct.error, ValueError):
+                continue
 
     device_obj = SimpleNamespace(address=mac, name=local_name, rssi=rssi)
     adv_obj = SimpleNamespace(
@@ -351,23 +365,34 @@ class BumbleClient:
         return self._mac
 
     async def connect(self) -> None:
+        deadline = time.monotonic() + max(1.0, self._timeout)
         device = await self._backend.ensure_started(self._adapter)
         target_addr = await self._resolve_address(device)
 
+        remaining = max(0.5, deadline - time.monotonic())
+        unknown_type = isinstance(target_addr, str) and not target_addr.endswith("/P")
+        first_timeout = min(remaining * 0.55, 4.0) if unknown_type else remaining
+
         try:
-            connection = await device.connect(target_addr, timeout=self._timeout)
+            connection = await device.connect(target_addr, timeout=first_timeout)
         except Exception:
-            # If the target wasn't advertising right now and defaulted to random,
-            # try an explicit public address once before failing.
-            if isinstance(target_addr, str) and not target_addr.endswith("/P"):
-                connection = await device.connect(f"{self._mac}/P", timeout=min(self._timeout, 4.0))
+            if unknown_type:
+                fallback_timeout = max(0.5, deadline - time.monotonic())
+                connection = await device.connect(f"{self._mac}/P", timeout=fallback_timeout)
             else:
                 raise
 
         self._connection = connection
         peer = self._backend.create_peer(connection)
         self._peer = peer
-        await peer.discover_all()
+        # Discover services and characteristics only (skipping slow ATT descriptor
+        # discovery until start_notify() actually needs a CCCD).
+        if hasattr(peer, "discover_services") and hasattr(peer, "discover_characteristics"):
+            await peer.discover_services()
+            for svc in getattr(peer, "services", []) or []:
+                await peer.discover_characteristics(service=svc)
+        else:
+            await peer.discover_all()
         self._build_service_index(peer)
 
     def _build_service_index(self, peer: Any) -> None:
@@ -431,6 +456,13 @@ class BumbleClient:
         if self._peer is None:
             raise RuntimeError("BumbleClient is not connected.")
         view = self._get_char(characteristic_uuid)
+        if not getattr(view.proxy, "descriptors", None) and hasattr(self._peer, "discover_descriptors"):
+            try:
+                await self._peer.discover_descriptors(characteristic=view.proxy)
+            except TypeError:
+                await self._peer.discover_descriptors(view.proxy)
+            except Exception:
+                logger.debug("Lazy descriptor discovery skipped for %s", view.uuid)
 
         def _wrapped(data: bytes) -> None:
             callback(view, bytearray(data))
@@ -489,7 +521,11 @@ class BumbleBLEBackend:
         return Peer(connection)
 
     async def ensure_started(self, adapter: str | None = None) -> Any:
-        spec = adapter or self.transport_spec or "usb:0"
+        spec = (adapter or self.transport_spec or "usb:0").strip()
+        if not _BUMBLE_SAFE_TRANSPORT_RE.match(spec):
+            raise ValueError(
+                f"Invalid Bumble USB transport '{spec}'. Only 'usb:N', 'usb:VID:PID', or 'pyusb:...' are allowed."
+            )
         if self._device is not None and self._active_spec == spec:
             return self._device
         if self._device is not None:

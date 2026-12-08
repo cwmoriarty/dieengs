@@ -136,10 +136,14 @@ class YamlParamSpec(BaseModel):
     def _coerce_number(self, raw_value: Any) -> int | float:
         if isinstance(raw_value, bool):
             raise ValueError("Expected numeric value, got boolean.")
+        if isinstance(raw_value, float) and not math.isfinite(raw_value):
+            raise ValueError(f"Expected finite {self.type}, got {raw_value!r}.")
         try:
             num = int(raw_value) if self.type == "int" else float(raw_value)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"Expected {self.type}, got {raw_value!r}.") from exc
+        if not math.isfinite(num):
+            raise ValueError(f"Expected finite {self.type}, got {raw_value!r}.")
         if self.type == "int" and isinstance(raw_value, float) and not raw_value.is_integer():
             raise ValueError(f"Expected integer, got {raw_value!r}.")
         if self.min is not None and num < self.min:
@@ -159,7 +163,16 @@ class YamlParamSpec(BaseModel):
 
         if encoded_int < 0:
             raise ValueError(f"Encoded integer value {encoded_int} cannot be negative.")
-        return format(encoded_int, fmt or "02x")
+        effective_fmt = fmt or "02x"
+        rendered = format(encoded_int, effective_fmt)
+        width_digits = "".join(ch for ch in effective_fmt if ch.isdigit())
+        if width_digits:
+            width = int(width_digits)
+            if len(rendered) > width:
+                raise ValueError(
+                    f"Encoded value {encoded_int} (0x{rendered}) exceeds :{effective_fmt} hex width ({width} nibbles)."
+                )
+        return rendered
 
     def _encode_bool(self, raw_value: Any, *, fmt: str | None) -> str:
         if isinstance(raw_value, bool):
@@ -233,6 +246,13 @@ class YamlCommandSpec(BaseModel):
         self._validate_template(template_clean, self.params)
         sample_params = {name: spec.sample_value() for name, spec in self.params.items()}
         self.render_payload(sample_params)
+        upper_params: dict[str, Any] = {}
+        for name, spec in self.params.items():
+            if spec.type in {"int", "float"} and spec.max is not None:
+                upper_params[name] = int(spec.max) if spec.type == "int" else float(spec.max)
+            else:
+                upper_params[name] = spec.sample_value()
+        self.render_payload(upper_params)
         return self
 
     @staticmethod
@@ -257,6 +277,12 @@ class YamlCommandSpec(BaseModel):
                 raise ValueError(
                     f"Numeric format ':{fmt}' cannot be used on {param_spec.type} parameter '{param_name}'."
                 )
+            if fmt:
+                width_digits = "".join(ch for ch in fmt if ch.isdigit())
+                if width_digits and (int(width_digits) % 2 != 0 or int(width_digits) == 0):
+                    raise ValueError(
+                        f"Numeric format ':{fmt}' on parameter '{param_name}' must use an even hex width (for example :02x or :04x)."
+                    )
             if not fmt and param_spec.type in {"int", "float"}:
                 raise ValueError(
                     f"Numeric parameter '{param_name}' needs a hex format like '{{{param_name}:02x}}'."

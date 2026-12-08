@@ -12,22 +12,57 @@ load_rc_config "$name"
 
 : ${dieengs_enable:="NO"}
 : ${dieengs_user:="dieengs"}
-: ${dieengs_group:="operator"}
+: ${dieengs_group:="dieengs"}
 : ${dieengs_app_dir:="/usr/local/dieengs"}
 : ${dieengs_env_file:="/usr/local/etc/dieengs/dieengs.env"}
 : ${dieengs_log_file:="/var/log/dieengs.log"}
 
 pidfile="/var/run/${name}.pid"
-procname="${dieengs_app_dir}/.venv/bin/python"
+# Do NOT override procname to python: daemon -P writes /usr/sbin/daemon's PID,
+# so rc.subr's check_pidfile must match $command (/usr/sbin/daemon).
 command="/usr/sbin/daemon"
 start_precmd="dieengs_precmd"
 start_cmd="dieengs_start"
 
-dieengs_precmd() {
-    # Grant the operator group access to USB HCI device nodes without editing /etc/devfs.rules.
-    if [ -x /sbin/devfs ]; then
-        /sbin/devfs rule apply path 'usb/*' mode 0660 group "${dieengs_group}" >/dev/null 2>&1 || true
+dieengs_grant_bt_usb() {
+    # Grant the dieengs group 0660 ONLY on USB Bluetooth HCI class (0xe0/0x01/0x01)
+    # device nodes instead of opening every USB device on the firewall.
+    if [ ! -x /usr/sbin/usbconfig ] || [ ! -x /sbin/devfs ]; then
+        return 0
     fi
+    /usr/sbin/usbconfig dump_device_desc 2>/dev/null | awk '
+        /^ugen[0-9]+\.[0-9]+:/ {
+            if (cur != "" && cls == "0x00e0" && subc == "0x0001" && proto == "0x0001") {
+                print cur
+            }
+            cur = $1
+            sub(/:$/, "", cur)
+            sub(/^ugen/, "", cur)
+            cls = ""; subc = ""; proto = ""
+        }
+        /bDeviceClass =/ { cls = $3 }
+        /bDeviceSubClass =/ { subc = $3 }
+        /bDeviceProtocol =/ { proto = $3 }
+        END {
+            if (cur != "" && cls == "0x00e0" && subc == "0x0001" && proto == "0x0001") {
+                print cur
+            }
+        }
+    ' | while IFS= read -r _ugen_id; do
+        [ -n "${_ugen_id}" ] || continue
+        /sbin/devfs rule apply path "usb/${_ugen_id}.*" mode 0660 group "${dieengs_group}" >/dev/null 2>&1 || true
+    done
+}
+
+dieengs_read_env_val() {
+    _key="$1"
+    if [ -r "${dieengs_env_file}" ]; then
+        awk -F= -v k="${_key}" '$1 == k {sub(/^[^=]*=/, ""); val=$0} END {print val}' "${dieengs_env_file}" 2>/dev/null | tr -d " \t\r\"'"
+    fi
+}
+
+dieengs_precmd() {
+    dieengs_grant_bt_usb
     touch "${dieengs_log_file}"
     chown "${dieengs_user}:${dieengs_group}" "${dieengs_log_file}"
     chmod 0640 "${dieengs_log_file}"
@@ -35,14 +70,16 @@ dieengs_precmd() {
 
 dieengs_start() {
     local _host _port
-    if [ -f "${dieengs_env_file}" ]; then
-        set -a
-        # shellcheck disable=SC1090
-        . "${dieengs_env_file}"
-        set +a
-    fi
-    _host="${DIEENGS_HOST:-127.0.0.1}"
-    _port="${DIEENGS_PORT:-8000}"
+    # Parse only HOST and PORT without shell-sourcing dieengs.env as root.
+    # config.py loads DIEENGS_ENV_FILE safely as the unprivileged dieengs user.
+    _host="$(dieengs_read_env_val DIEENGS_HOST)"
+    _port="$(dieengs_read_env_val DIEENGS_PORT)"
+    case "${_host}" in
+        ""|*[!A-Za-z0-9.:-]*) _host="127.0.0.1" ;;
+    esac
+    case "${_port}" in
+        ""|*[!0-9]*) _port="8000" ;;
+    esac
 
     echo "Starting ${name} on ${_host}:${_port}."
     /usr/sbin/daemon -f -r \

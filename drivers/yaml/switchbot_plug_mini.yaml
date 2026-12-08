@@ -8,7 +8,7 @@ response: false
 match:
   name_prefixes: ["WoPlug"]
   service_data_prefixes:
-    "0000fd3d-0000-1000-8000-00805f9b34fb": ["67", "6a", "70"]
+    "0000fd3d-0000-1000-8000-00805f9b34fb": ["67", "6a", "70", "e7", "ea", "f0"]
 commands:
   on:
     description: Turn the smart plug ON

@@ -163,15 +163,11 @@ class ScheduleRunner:
 
     async def _loop(self) -> None:
         while not self._stop_event.is_set():
-            await self.tick(wait=False)
-            stop_task = asyncio.create_task(self._stop_event.wait())
-            sleep_task = asyncio.create_task(asyncio.sleep(self._poll_interval))
-            done, pending = await asyncio.wait(
-                {stop_task, sleep_task},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-            for task in done:
-                task.result()
+            try:
+                await self.tick(wait=False)
+            except Exception:
+                logger.exception("ScheduleRunner tick failed; continuing loop")
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=self._poll_interval)
+            except TimeoutError:
+                pass

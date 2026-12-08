@@ -138,11 +138,13 @@ else
 fi
 
 echo "==> Running installer inside LXC $CTID..."
-if [[ -n "$API_KEY" ]]; then
-  pct exec "$CTID" -- env DIEENGS_API_KEY="$API_KEY" bash /opt/dieengs/lxc/install.sh
-else
-  pct exec "$CTID" -- bash /opt/dieengs/lxc/install.sh
+if [[ "$UNPRIVILEGED" -eq 0 ]]; then
+  echo "WARNING: UNPRIVILEGED=0 shares host UID 0 with host /run/dbus; UNPRIVILEGED=1 is strongly recommended." >&2
 fi
+if [[ -n "$API_KEY" ]]; then
+  printf '%s' "$API_KEY" | pct exec "$CTID" -- sh -c 'mkdir -p /etc/dieengs && umask 077 && cat > /etc/dieengs/.bootstrap_token'
+fi
+pct exec "$CTID" -- bash /opt/dieengs/lxc/install.sh
 
 if [[ "$UNPRIVILEGED" -eq 1 ]]; then
   SUBUID_BASE="$(awk -F: '$1=="root" {print $2; exit}' /etc/subuid 2>/dev/null || true)"
@@ -200,7 +202,7 @@ echo ""
 echo "========================================================================"
 echo "DieEngs LXC $CTID is ready."
 echo "========================================================================"
-echo "  Config inside LXC: /etc/dieengs/devices.yaml"
+echo "  Config inside LXC: /etc/dieengs/data/devices.yaml"
 echo "  Env inside LXC:    /etc/dieengs/dieengs.env"
 
 if [[ -n "$LXC_IP" ]]; then

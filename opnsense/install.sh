@@ -20,10 +20,12 @@ REPO_URL="${DIEENGS_REPO_URL:-https://github.com/cwmoriarty/dieengs}"
 REPO_REF="${DIEENGS_REPO_REF:-main}"
 APP_DIR="${DIEENGS_APP_DIR:-/usr/local/dieengs}"
 CONFIG_DIR="${DIEENGS_CONFIG_DIR:-/usr/local/etc/dieengs}"
+DATA_DIR="${CONFIG_DIR}/data"
 SERVICE_USER="${DIEENGS_USER:-dieengs}"
-SERVICE_GROUP="operator"
+SERVICE_GROUP="dieengs"
 PORT="${DIEENGS_PORT:-8000}"
 BLE_ADAPTER="${DIEENGS_BLE_ADAPTER:-usb:0}"
+FREEBSD_PKG_FP="b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438"
 UPDATE_ONLY=0
 UNINSTALL=0
 
@@ -134,7 +136,7 @@ fi
 
 # 3. Copy source tree into /usr/local/dieengs (preserving .venv on --update)
 mkdir -p "${APP_DIR}"
-for item in app.py cli.py config.py pyproject.toml devices.example.yaml api core drivers mqtt ui opnsense; do
+for item in app.py cli.py config.py pyproject.toml devices.yaml devices.example.yaml api core drivers mqtt ui opnsense; do
     if [ -e "${SRC_DIR}/${item}" ]; then
         rm -rf "${APP_DIR:?}/${item}"
         cp -R "${SRC_DIR}/${item}" "${APP_DIR}/${item}"
@@ -180,6 +182,15 @@ if [ -n "${MISSING_COMPILED}" ]; then
     PKG_CACHE_DIR="${TMP_WORK}/pkg-cache"
     PKG_DB_DIR="${TMP_WORK}/pkg-db"
     mkdir -p "${PKG_REPOS_DIR}" "${PKG_CACHE_DIR}" "${PKG_DB_DIR}"
+    _fp_dir="/usr/share/keys/pkg"
+    if [ ! -d "${_fp_dir}/trusted" ]; then
+        _fp_dir="${TMP_WORK}/freebsd-keys"
+        mkdir -p "${_fp_dir}/trusted" "${_fp_dir}/revoked"
+        cat > "${_fp_dir}/trusted/pkg.freebsd.org.2013102301" <<EOF
+function: "sha256"
+fingerprint: "${FREEBSD_PKG_FP}"
+EOF
+    fi
     fetch_freebsd_pkgs() {
         _branch="$1"
         cat > "${PKG_REPOS_DIR}/FreeBSD.conf" <<EOF
@@ -187,14 +198,10 @@ FreeBSD: {
   url: "pkg+https://pkg.freebsd.org/\${ABI}/${_branch}",
   mirror_type: "srv",
   signature_type: "fingerprints",
-  fingerprints: "/usr/share/keys/pkg",
+  fingerprints: "${_fp_dir}",
   enabled: yes
 }
 EOF
-        if [ ! -d /usr/share/keys/pkg ]; then
-            sed -i '' 's/signature_type: "fingerprints"/signature_type: "none"/' "${PKG_REPOS_DIR}/FreeBSD.conf"
-            sed -i '' '/fingerprints:/d' "${PKG_REPOS_DIR}/FreeBSD.conf"
-        fi
         pkg -o REPOS_DIR="${PKG_REPOS_DIR}" -o PKG_DBDIR="${PKG_DB_DIR}" update -q -r FreeBSD
         # shellcheck disable=SC2086
         pkg -o REPOS_DIR="${PKG_REPOS_DIR}" -o PKG_DBDIR="${PKG_DB_DIR}" fetch -y -r FreeBSD -o "${PKG_CACHE_DIR}" ${MISSING_COMPILED}
@@ -230,19 +237,24 @@ if ! "${VENV_PY}" -c 'import orjson' >/dev/null 2>&1; then
     PKG_CACHE_DIR="${TMP_WORK}/pkg-cache-opt"
     PKG_DB_DIR="${TMP_WORK}/pkg-db-opt"
     mkdir -p "${PKG_REPOS_DIR}" "${PKG_CACHE_DIR}" "${PKG_DB_DIR}"
-    cat > "${PKG_REPOS_DIR}/FreeBSD.conf" <<'EOF'
+    _fp_opt="/usr/share/keys/pkg"
+    if [ ! -d "${_fp_opt}/trusted" ]; then
+        _fp_opt="${TMP_WORK}/freebsd-keys-opt"
+        mkdir -p "${_fp_opt}/trusted" "${_fp_opt}/revoked"
+        cat > "${_fp_opt}/trusted/pkg.freebsd.org.2013102301" <<EOF
+function: "sha256"
+fingerprint: "${FREEBSD_PKG_FP}"
+EOF
+    fi
+    cat > "${PKG_REPOS_DIR}/FreeBSD.conf" <<EOF
 FreeBSD: {
-  url: "pkg+https://pkg.freebsd.org/${ABI}/quarterly",
+  url: "pkg+https://pkg.freebsd.org/\${ABI}/quarterly",
   mirror_type: "srv",
   signature_type: "fingerprints",
-  fingerprints: "/usr/share/keys/pkg",
+  fingerprints: "${_fp_opt}",
   enabled: yes
 }
 EOF
-    if [ ! -d /usr/share/keys/pkg ]; then
-        sed -i '' 's/signature_type: "fingerprints"/signature_type: "none"/' "${PKG_REPOS_DIR}/FreeBSD.conf"
-        sed -i '' '/fingerprints:/d' "${PKG_REPOS_DIR}/FreeBSD.conf"
-    fi
     if pkg -o REPOS_DIR="${PKG_REPOS_DIR}" -o PKG_DBDIR="${PKG_DB_DIR}" update -q -r FreeBSD >/dev/null 2>&1 && \
        pkg -o REPOS_DIR="${PKG_REPOS_DIR}" -o PKG_DBDIR="${PKG_DB_DIR}" fetch -y -r FreeBSD -o "${PKG_CACHE_DIR}" "${ORJSON_PKG}" >/dev/null 2>&1; then
         for pkgfile in "${PKG_CACHE_DIR}"/All/*.pkg "${PKG_CACHE_DIR}"/All/*.txz; do
@@ -324,12 +336,15 @@ from core.bumble_backend import BumbleBLEBackend
 print('Imports verified OK')
 "
 
-# 7. Create dedicated unprivileged service user in group operator
+# 7. Create dedicated unprivileged service user and group (NOT operator)
+if ! pw groupshow "${SERVICE_GROUP}" >/dev/null 2>&1; then
+    pw groupadd "${SERVICE_GROUP}"
+fi
 if ! pw usershow "${SERVICE_USER}" >/dev/null 2>&1; then
     log "Creating unprivileged user '${SERVICE_USER}' (group ${SERVICE_GROUP})..."
-    pw useradd "${SERVICE_USER}" -c "DieEngs BLE Bridge" -d /nonexistent -s /usr/sbin/nologin -G "${SERVICE_GROUP}"
+    pw useradd "${SERVICE_USER}" -c "DieEngs BLE Bridge" -d /nonexistent -s /usr/sbin/nologin -g "${SERVICE_GROUP}"
 else
-    pw groupmod "${SERVICE_GROUP}" -m "${SERVICE_USER}" >/dev/null 2>&1 || true
+    pw usermod "${SERVICE_USER}" -g "${SERVICE_GROUP}" >/dev/null 2>&1 || true
 fi
 
 # 8. Detect OPNsense LAN IPv4 so DieEngs binds to LAN only (never WAN)
@@ -363,15 +378,23 @@ except Exception:
 
 LAN_IP="$(detect_lan_ip)"
 
-# 9. Provision persistent config in /usr/local/etc/dieengs (never overwritten on --update)
-mkdir -p "${CONFIG_DIR}/custom_drivers"
-chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "${CONFIG_DIR}"
+# 9. Provision persistent config in /usr/local/etc/dieengs (root-owned env, user-owned data dir)
+mkdir -p "${CONFIG_DIR}" "${DATA_DIR}/custom_drivers"
+chown root:"${SERVICE_GROUP}" "${CONFIG_DIR}"
 chmod 0750 "${CONFIG_DIR}"
+chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "${DATA_DIR}"
+chmod 0700 "${DATA_DIR}"
 
-if [ ! -f "${CONFIG_DIR}/devices.yaml" ]; then
-    cp "${APP_DIR}/devices.example.yaml" "${CONFIG_DIR}/devices.yaml"
-    chown "${SERVICE_USER}:${SERVICE_GROUP}" "${CONFIG_DIR}/devices.yaml"
-    chmod 0600 "${CONFIG_DIR}/devices.yaml"
+if [ ! -f "${DATA_DIR}/devices.yaml" ]; then
+    if [ -f "${CONFIG_DIR}/devices.yaml" ]; then
+        mv "${CONFIG_DIR}/devices.yaml" "${DATA_DIR}/devices.yaml"
+    elif [ -f "${APP_DIR}/devices.yaml" ]; then
+        cp "${APP_DIR}/devices.yaml" "${DATA_DIR}/devices.yaml"
+    else
+        printf 'devices: {}\n' > "${DATA_DIR}/devices.yaml"
+    fi
+    chown "${SERVICE_USER}:${SERVICE_GROUP}" "${DATA_DIR}/devices.yaml"
+    chmod 0600 "${DATA_DIR}/devices.yaml"
 fi
 
 ENV_FILE="${CONFIG_DIR}/dieengs.env"
@@ -382,6 +405,7 @@ if [ ! -f "${ENV_FILE}" ] && [ "$UPDATE_ONLY" -eq 0 ]; then
     else
         API_TOKEN="$("${VENV_PY}" -c 'import secrets; print(secrets.token_urlsafe(36))')"
     fi
+    umask 037
     cat > "${ENV_FILE}" <<EOF
 # DieEngs BLE Bridge configuration (OPNsense / FreeBSD)
 DIEENGS_HOST=${LAN_IP}
@@ -389,16 +413,21 @@ DIEENGS_PORT=${PORT}
 DIEENGS_API_KEY=${API_TOKEN}
 DIEENGS_BLE_BACKEND=bumble
 DIEENGS_BLE_ADAPTER=${BLE_ADAPTER}
-DIEENGS_DEVICES_FILE=${CONFIG_DIR}/devices.yaml
-DIEENGS_EXTRA_DRIVERS_DIR=${CONFIG_DIR}/custom_drivers
+DIEENGS_DEVICES_FILE=${DATA_DIR}/devices.yaml
+DIEENGS_EXTRA_DRIVERS_DIR=${DATA_DIR}/custom_drivers
 DIEENGS_LOG_LEVEL=INFO
 EOF
-    chown "${SERVICE_USER}:${SERVICE_GROUP}" "${ENV_FILE}"
-    chmod 0600 "${ENV_FILE}"
+    umask 022
 else
     API_TOKEN="$(awk -F= '/^DIEENGS_API_KEY=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || true)"
-    LAN_IP="$(awk -F= '/^DIEENGS_HOST=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || echo "${LAN_IP}")"
-    PORT="$(awk -F= '/^DIEENGS_PORT=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || echo "${PORT}")"
+    _env_host="$(awk -F= '/^DIEENGS_HOST=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || true)"
+    _env_port="$(awk -F= '/^DIEENGS_PORT=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || true)"
+    LAN_IP="${_env_host:-${LAN_IP}}"
+    PORT="${_env_port:-${PORT}}"
+fi
+if [ -f "${ENV_FILE}" ]; then
+    chown root:"${SERVICE_GROUP}" "${ENV_FILE}"
+    chmod 0640 "${ENV_FILE}"
 fi
 
 chown -R root:wheel "${APP_DIR}"

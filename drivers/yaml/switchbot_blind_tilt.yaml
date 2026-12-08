@@ -21,7 +21,7 @@ commands:
     payload_hex: "570f450105ff64"
   stop:
     description: Stop blind tilt movement immediately
-    payload_hex: "570f4500ff"
+    payload_hex: "570f450100ff"
   position:
     description: Set slat tilt position (0 = closed down, 50 = open, 100 = closed up)
     template_hex: "570f450105ff{position:02x}"

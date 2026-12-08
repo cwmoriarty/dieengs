@@ -45,15 +45,15 @@ Clone the repo on your Proxmox VE host and run the LXC builder as `root`:
 ```bash
 git clone https://github.com/cwmoriarty/dieengs.git
 cd dieengs
-UNPRIVILEGED=0 DIEENGS_API_KEY="create-a-secret-token" bash lxc/pve-create-lxc.sh
+DIEENGS_API_KEY="create-a-secret-token" bash lxc/pve-create-lxc.sh
 ```
 
 What [lxc/pve-create-lxc.sh](lxc/pve-create-lxc.sh) sets up:
 
 1. Enables `bluez` (`bluetoothd`) on the Proxmox host so the host kernel owns `hci0`.
-2. Installs `/etc/dbus-1/system.d/dieengs-lxc.conf` so the unprivileged LXC root user (`100000`) can talk to `org.bluez`.
+2. Installs `/etc/dbus-1/system.d/dieengs-lxc-<CTID>.conf` so the unprivileged LXC can talk to `org.bluez`.
 3. Creates a Debian 12 LXC (`1` core, `512` MB RAM, `2` GB disk) and mounts `/run/dbus` read-only at `/run/host-dbus` without touching the container's own `/run/dbus`.
-4. Installs Python 3.12 via `uv`, sets up `/etc/dieengs/devices.yaml` and `/etc/dieengs/dieengs.env`, and starts `dieengs.service`.
+4. Installs Python 3.12 via `uv`, sets up `/etc/dieengs/dieengs.env` (`root:dieengs 0640`) and `/etc/dieengs/data/devices.yaml`, and starts `dieengs.service` as user `dieengs`.
 
 Open `http://<LXC_IP>:8000` to add devices in your browser, or check adapter health inside the LXC with:
 
@@ -116,8 +116,8 @@ fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/main/opnsense/in
 What `os-dieengs` and [opnsense/install.sh](opnsense/install.sh) set up:
 
 1. Extracts any missing FreeBSD binary packages (`pydantic_core`) into an isolated venv at `/usr/local/dieengs/.venv` without changing OPNsense's `pkg` database or repos.
-2. Reads your OPNsense LAN IP from `/conf/config.xml` and binds only to LAN (never WAN) as an unprivileged `dieengs` user in group `operator`.
-3. Writes config to `/usr/local/etc/dieengs/dieengs.env` (`0600`) and `/usr/local/etc/dieengs/devices.yaml` (`0600`).
+2. Reads your OPNsense LAN IP from `/conf/config.xml` and binds only to LAN (never WAN). Runs as unprivileged user `dieengs` with USB access limited to Bluetooth HCI dongles.
+3. Writes config to `/usr/local/etc/dieengs/dieengs.env` (`root:dieengs 0640`) and runtime data (`devices.yaml`, `homekit_pairings.json`, `custom_drivers/`) to `/usr/local/etc/dieengs/data/` (`dieengs:dieengs 0700`).
 4. Installs `/usr/local/etc/rc.d/dieengs`, OPNsense boot hooks in `/usr/local/etc/rc.syshook.d/`, a `devd` USB hot-plug rule, `configctl dieengs status|restart`, and a **Services > DieEngs BLE Bridge** page in the OPNsense Web GUI.
 5. Starts the service and prints your LAN dashboard URL, terminal QR code, and `curl` scan command.
 
@@ -157,15 +157,15 @@ Or build from source:
 ```bash
 git clone https://github.com/cwmoriarty/dieengs.git
 cd dieengs
-cp devices.example.yaml devices.yaml
-mkdir -p custom_drivers
+mkdir -p data/custom_drivers
+cp devices.example.yaml data/devices.yaml
 docker build -t dieengs:latest .
 ```
 
 Start the container with one command:
 
 ```bash
-docker run -d --name dieengs --restart unless-stopped --network host --cap-add NET_ADMIN --cap-add NET_RAW -v /run/dbus:/run/dbus:ro -v "$(pwd)/devices.yaml:/app/devices.yaml" -v "$(pwd)/custom_drivers:/app/custom_drivers" -e DIEENGS_API_KEY="replace-with-a-secret-token" dieengs:latest
+docker run -d --name dieengs --restart unless-stopped --network host --cap-add NET_ADMIN --cap-add NET_RAW -v /run/dbus:/run/dbus:ro -v "$(pwd)/data:/data" -e DIEENGS_DEVICES_FILE=/data/devices.yaml -e DIEENGS_EXTRA_DRIVERS_DIR=/data/custom_drivers -e DIEENGS_API_KEY="replace-with-a-secret-token" dieengs:latest
 ```
 
 Or run it with Docker Compose:
@@ -180,7 +180,7 @@ For Proxmox VMs, pass your USB Bluetooth adapter into the VM (**Hardware > Add >
 
 ## API and MQTT usage
 
-When you set `DIEENGS_API_KEY`, pass `Authorization: Bearer <token>` on every endpoint except `/` and `/health`.
+When you set `DIEENGS_API_KEY`, pass `Authorization: Bearer <token>` on every endpoint except `/`, `/health`, and `POST /hooks/{token}` (which uses its own per-shortcut token).
 
 ### 1. Scan and auto-fingerprint nearby devices (`GET /scan`)
 
@@ -272,7 +272,7 @@ pytest -v
 
 ## Security and remote access
 
-- **Always set `DIEENGS_API_KEY`:** Both the LXC and OPNsense installers generate a random token automatically and store it in `0600` config files.
+- **Always set `DIEENGS_API_KEY`:** Both the LXC and OPNsense installers generate a random token automatically and store it in root-owned `0640` config files readable only by `root` and `dieengs`.
 - **Keep DieEngs on your LAN:** DieEngs serves plain HTTP for local speed and Apple Shortcuts compatibility. Do not forward port `8000` to the internet.
 - **For remote control:** Connect over WireGuard or Tailscale, or put DieEngs behind a TLS reverse proxy (such as OPNsense Caddy, HAProxy, or Nginx).
 

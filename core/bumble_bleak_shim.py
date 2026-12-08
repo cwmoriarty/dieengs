@@ -104,7 +104,7 @@ def _build_shim_classes() -> tuple[type[Any], type[Any]]:
                     rssi=adv_ns.rssi if adv_ns.rssi is not None else -127,
                     platform_data=(),
                 )
-                if not self.is_allowed_uuid(adv_data):
+                if not self.is_allowed_uuid(adv_data.service_uuids):
                     return
                 ble_dev = self.create_or_update_device(
                     mac,
@@ -117,10 +117,20 @@ def _build_shim_classes() -> tuple[type[Any], type[Any]]:
 
             self._listener = _on_adv
             device.on("advertisement", _on_adv)
-            await device.start_scanning(
-                active=(self._scanning_mode != "passive"),
-                filter_duplicates=False,
-            )
+            try:
+                await device.start_scanning(
+                    active=(self._scanning_mode != "passive"),
+                    filter_duplicates=False,
+                )
+            except Exception as exc:
+                if hasattr(device, "remove_listener"):
+                    try:
+                        device.remove_listener("advertisement", _on_adv)
+                    except Exception:
+                        logger.debug("Ignoring remove_listener error after start_scanning failure")
+                self._listener = None
+                self._device = None
+                raise BleakError(f"Bumble scan failed: {exc}") from exc
 
         async def stop(self) -> None:
             device = self._device
@@ -204,25 +214,29 @@ def _build_shim_classes() -> tuple[type[Any], type[Any]]:
 
                 connection.on("disconnection", _on_disconnection)
 
-            peer = backend.create_peer(connection)
-            self._peer = peer
+            try:
+                peer = backend.create_peer(connection)
+                self._peer = peer
 
-            # Request larger ATT MTU for HAP-BLE (Schlage Sense expects >= 104 bytes when supported)
-            if hasattr(peer, "request_mtu"):
-                try:
-                    negotiated = await peer.request_mtu(247)
-                    if isinstance(negotiated, int) and negotiated >= 23:
-                        self._mtu = negotiated
-                except Exception:
-                    logger.debug("Bumble MTU negotiation skipped for %s", self._mac)
-            att_mtu = getattr(connection, "att_mtu", None)
-            if isinstance(att_mtu, int) and att_mtu > self._mtu:
-                self._mtu = att_mtu
+                # Request larger ATT MTU for HAP-BLE (Schlage Sense expects >= 104 bytes when supported)
+                if hasattr(peer, "request_mtu"):
+                    try:
+                        negotiated = await peer.request_mtu(247)
+                        if isinstance(negotiated, int) and negotiated >= 23:
+                            self._mtu = negotiated
+                    except Exception:
+                        logger.debug("Bumble MTU negotiation skipped for %s", self._mac)
+                att_mtu = getattr(connection, "att_mtu", None)
+                if isinstance(att_mtu, int) and att_mtu > self._mtu:
+                    self._mtu = att_mtu
 
-            await peer.discover_all()
-            self.services = await self._populate_services(peer)
+                await peer.discover_all()
+                self.services = self._populate_services(peer)
+            except Exception:
+                await self.disconnect()
+                raise
 
-        async def _populate_services(self, peer: Any) -> Any:
+        def _populate_services(self, peer: Any) -> Any:
             collection = BleakGATTServiceCollection()
             fallback_handle = 1
             for svc in getattr(peer, "services", []) or []:
@@ -247,14 +261,8 @@ def _build_shim_classes() -> tuple[type[Any], type[Any]]:
                     )
                     collection.add_characteristic(bleak_ch)
 
-                    # Discover descriptors (HAP-BLE reads Characteristic Instance ID descriptor DC46F0FE-...)
-                    descriptors = list(getattr(ch, "descriptors", []) or [])
-                    if not descriptors and hasattr(ch, "discover_descriptors"):
-                        try:
-                            descriptors = list(await ch.discover_descriptors() or [])
-                        except Exception:
-                            descriptors = []
-                    for desc in descriptors:
+                    # peer.discover_all() already discovered descriptors (including HAP IID DC46F0FE-...)
+                    for desc in list(getattr(ch, "descriptors", []) or []):
                         d_handle = int(getattr(desc, "handle", 0) or fallback_handle)
                         fallback_handle += 1
                         d_uuid = _norm_uuid(getattr(desc, "type", getattr(desc, "uuid", "")))

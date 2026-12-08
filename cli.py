@@ -122,6 +122,7 @@ async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[
                     existing_map = DeviceRegistry.load(settings.devices_file, drivers).mac_to_name_map()
                 except DriverError:
                     existing_map = {}
+            used_names = set(existing_map.values())
             enriched = [
                 {
                     "mac": d.mac,
@@ -129,7 +130,9 @@ async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[
                     "rssi": d.rssi,
                     "service_uuids": d.service_uuids,
                     "readings": decode_passive_readings(d),
-                    "fingerprint": fingerprint_device(d, drivers, existing_map),
+                    "fingerprint": fingerprint_device(
+                        d, drivers, existing_map, used_names=used_names
+                    ),
                 }
                 for d in res.devices
             ]

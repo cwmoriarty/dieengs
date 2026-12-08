@@ -93,25 +93,53 @@ echo "==> Creating Python 3.12 virtual environment..."
 "$UV_BIN" venv --python 3.12 --clear "$APP_DIR/.venv"
 "$UV_BIN" pip install --python "$APP_DIR/.venv/bin/python" "$APP_DIR"
 
-mkdir -p "$CONFIG_DIR/drivers"
-if [[ ! -f "$CONFIG_DIR/devices.yaml" ]]; then
-  (
-    umask 077
-    cp "$APP_DIR/devices.yaml" "$CONFIG_DIR/devices.yaml"
-  )
+if ! id -u dieengs >/dev/null 2>&1; then
+  useradd --system --no-create-home --shell /usr/sbin/nologin dieengs
 fi
-chmod 600 "$CONFIG_DIR/devices.yaml"
 
-if [[ ! -f "$CONFIG_DIR/dieengs.env" ]]; then
+DATA_DIR="$CONFIG_DIR/data"
+mkdir -p "$DATA_DIR/drivers"
+chown root:dieengs "$CONFIG_DIR"
+chmod 750 "$CONFIG_DIR"
+chown -R dieengs:dieengs "$DATA_DIR"
+chmod 700 "$DATA_DIR"
+
+if [[ ! -f "$DATA_DIR/devices.yaml" ]]; then
   (
     umask 077
-    cp "$APP_DIR/lxc/dieengs.env.example" "$CONFIG_DIR/dieengs.env"
-    if [[ -n "$API_KEY" ]]; then
-      printf '\nDIEENGS_API_KEY=%s\n' "$API_KEY" >>"$CONFIG_DIR/dieengs.env"
+    if [[ -f "$CONFIG_DIR/devices.yaml" ]]; then
+      mv "$CONFIG_DIR/devices.yaml" "$DATA_DIR/devices.yaml"
+    else
+      cp "$APP_DIR/devices.yaml" "$DATA_DIR/devices.yaml"
     fi
   )
-  chmod 600 "$CONFIG_DIR/dieengs.env"
 fi
+chown dieengs:dieengs "$DATA_DIR/devices.yaml"
+chmod 600 "$DATA_DIR/devices.yaml"
+
+# Accept optional bootstrap token written to disk (avoids exposing API key in host ps aux)
+if [[ -z "$API_KEY" && -f "$CONFIG_DIR/.bootstrap_token" ]]; then
+  API_KEY="$(tr -d '\r\n' <"$CONFIG_DIR/.bootstrap_token")"
+  rm -f "$CONFIG_DIR/.bootstrap_token"
+fi
+
+if [[ "$API_KEY" == *$'\n'* || "$API_KEY" == *$'\r'* ]]; then
+  echo "error: DIEENGS_API_KEY must not contain newline characters." >&2
+  exit 1
+fi
+
+if [[ ! -f "$CONFIG_DIR/dieengs.env" ]]; then
+  if [[ -z "$API_KEY" ]]; then
+    API_KEY="$("$APP_DIR/.venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(36))')"
+  fi
+  (
+    umask 037
+    cp "$APP_DIR/lxc/dieengs.env.example" "$CONFIG_DIR/dieengs.env"
+    printf '\nDIEENGS_API_KEY=%s\n' "$API_KEY" >>"$CONFIG_DIR/dieengs.env"
+  )
+fi
+chown root:dieengs "$CONFIG_DIR/dieengs.env"
+chmod 640 "$CONFIG_DIR/dieengs.env"
 
 # Safe wrapper: config.py loads /etc/dieengs/dieengs.env directly without shell evaluation.
 cat >/usr/local/bin/dieengs <<'EOF'

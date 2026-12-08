@@ -24,4 +24,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request; port = os.getenv('DIEENGS_PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3)"]
 
-CMD ["sh", "-c", "exec uvicorn app:app --host ${DIEENGS_HOST:-0.0.0.0} --port ${DIEENGS_PORT:-8000}"]
+CMD ["sh", "-c", "exec uvicorn app:app --host \"${DIEENGS_HOST:-0.0.0.0}\" --port \"${DIEENGS_PORT:-8000}\""]

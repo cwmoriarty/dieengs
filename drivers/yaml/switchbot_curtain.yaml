@@ -8,7 +8,7 @@ response: false
 match:
   name_prefixes: ["WoCurtain"]
   service_data_prefixes:
-    "0000fd3d-0000-1000-8000-00805f9b34fb": ["63", "e3", "7b"]
+    "0000fd3d-0000-1000-8000-00805f9b34fb": ["63", "e3", "7b", "fb"]
 commands:
   open:
     description: Fully open the curtain (0% closed)

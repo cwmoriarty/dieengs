@@ -292,6 +292,15 @@
       cursor: not-allowed;
     }
 
+    @media (prefers-reduced-motion: reduce) {
+      button {
+        transition: none;
+      }
+      button:active:not(:disabled) {
+        transform: none;
+      }
+    }
+
     button.primary {
       background-color: var(--accent);
       color: var(--accent-ink);
@@ -669,7 +678,10 @@
       display: flex;
       align-items: center;
       gap: 0.625rem;
+      min-height: 44px;
+      padding-block: 0.25rem;
       margin-block-end: 0.75rem;
+      cursor: pointer;
     }
 
     .checkbox-row input[type="checkbox"] {
@@ -679,10 +691,12 @@
       margin: 0;
     }
 
-    .checkbox-row label {
+    .checkbox-row label,
+    label.checkbox-row {
       padding-block: 0.5rem;
       cursor: pointer;
       font-size: 0.875rem;
+      font-weight: 400;
     }
 
     .hint {
@@ -770,7 +784,7 @@
       margin-block-end: 0.75rem;
     }
 
-    .dialog-head h1 {
+    .dialog-head h2 {
       margin: 0;
       font-size: 1.125rem;
       font-weight: 600;
@@ -947,7 +961,7 @@
       <section class="panel" aria-labelledby="my-devices-heading">
         <div class="section-head">
           <div>
-            <h2 id="my-devices-heading">My devices</h2>
+            <h2 id="my-devices-heading" tabindex="-1">My devices</h2>
             <p class="section-sub">Control saved switches, shades, desks, and lights directly or open Shortcuts and API for phone and automation links.</p>
           </div>
         </div>
@@ -1008,7 +1022,7 @@
   <!-- 1. One-Tap Setup / Edit Device Dialog -->
   <dialog id="setup-dialog" closedby="any" aria-labelledby="setup-dialog-title">
     <div class="dialog-head">
-      <h1 id="setup-dialog-title">Set up device</h1>
+      <h2 id="setup-dialog-title">Set up device</h2>
       <button type="button" class="compact" data-close-dialog="setup-dialog" aria-label="Close setup dialog">Close</button>
     </div>
     <p class="section-sub" id="setup-detected-summary"></p>
@@ -1090,7 +1104,7 @@
   <!-- 1b. HomeKit BLE Lock Pairing Dialog (Schlage Sense / Level / HAP-BLE) -->
   <dialog id="homekit-pair-dialog" closedby="any" aria-labelledby="hk-dialog-title">
     <div class="dialog-head">
-      <h1 id="hk-dialog-title">Pair HomeKit BLE lock</h1>
+      <h2 id="hk-dialog-title">Pair HomeKit BLE lock</h2>
       <button type="button" class="compact" data-close-dialog="homekit-pair-dialog" aria-label="Close HomeKit pairing dialog">Close</button>
     </div>
     <p class="section-sub" id="hk-detected-summary"></p>
@@ -1177,6 +1191,13 @@
         </div>
       </div>
 
+      <div id="hk-pairings-wrap" hidden>
+        <fieldset>
+          <legend>Paired HomeKit locks</legend>
+          <ul id="hk-pairings-list" class="custom-drv-list"></ul>
+        </fieldset>
+      </div>
+
       <div id="hk-dialog-alert" class="dialog-alert" role="alert" hidden></div>
 
       <div class="dialog-actions">
@@ -1189,7 +1210,7 @@
   <!-- 2. Custom Device Studio Dialog -->
   <dialog id="studio-dialog" closedby="any" aria-labelledby="studio-dialog-title">
     <div class="dialog-head">
-      <h1 id="studio-dialog-title">Custom device studio</h1>
+      <h2 id="studio-dialog-title">Custom device studio</h2>
       <button type="button" class="compact" data-close-dialog="studio-dialog" aria-label="Close studio dialog">Close</button>
     </div>
     <p class="section-sub">Inspect writable GATT characteristics, test hex payloads on live hardware, and save a YAML profile without restarting the server.</p>
@@ -1335,8 +1356,8 @@
         </div>
 
         <div class="field" style="margin-block-end: 0.75rem;">
-          <span class="group-label" id="studio-cmds-label">Named commands <span aria-hidden="true">*</span></span>
-          <span class="hint">Enter command names (such as press, on, off) and even-length hex bytes</span>
+          <span class="group-label" id="studio-cmds-label">Named commands</span>
+          <span class="hint">Enter command names (such as press, on, off) and even-length hex bytes, or leave blank if using only the slider builder below</span>
           <div class="cmd-headers" aria-hidden="true">
             <span>Command name</span>
             <span>Hex payload</span>
@@ -1412,7 +1433,7 @@
   <!-- 3. Apple Shortcuts / HTTP / MQTT Integration Dialog -->
   <dialog id="integrate-dialog" closedby="any" aria-labelledby="integrate-dialog-title">
     <div class="dialog-head">
-      <h1 id="integrate-dialog-title">Shortcuts and API</h1>
+      <h2 id="integrate-dialog-title">Shortcuts and API</h2>
       <button type="button" class="compact" data-close-dialog="integrate-dialog" aria-label="Close integration dialog">Close</button>
     </div>
     <p class="section-sub" id="integrate-subtitle"></p>
@@ -1440,7 +1461,7 @@
   <!-- 4. API Key Authentication Dialog -->
   <dialog id="auth-dialog" closedby="any" aria-labelledby="auth-dialog-title">
     <div class="dialog-head">
-      <h1 id="auth-dialog-title">API key authentication</h1>
+      <h2 id="auth-dialog-title">API key authentication</h2>
       <button type="button" class="compact" data-close-dialog="auth-dialog" aria-label="Close authentication dialog">Close</button>
     </div>
     <p class="section-sub">Enter the <code>DIEENGS_API_KEY</code> configured on this server. It stays in this browser tab session only.</p>
@@ -1484,14 +1505,14 @@
   <!-- 5. Confirm Device Removal Dialog -->
   <dialog id="remove-dialog" closedby="any" aria-labelledby="remove-dialog-title">
     <div class="dialog-head">
-      <h1 id="remove-dialog-title">Remove device?</h1>
+      <h2 id="remove-dialog-title">Remove device?</h2>
       <button type="button" class="compact" data-close-dialog="remove-dialog" aria-label="Close confirmation dialog">Close</button>
     </div>
     <p id="remove-dialog-desc" class="section-sub"></p>
     <form method="dialog" id="remove-form" aria-labelledby="remove-dialog-title">
       <div id="remove-unpair-wrap" class="field" style="margin-block-start: 0.75rem;" hidden>
-        <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: 400; cursor: pointer;">
-          <input type="checkbox" id="remove-unpair-hk" checked style="width: auto; min-height: auto;">
+        <label class="checkbox-row">
+          <input type="checkbox" id="remove-unpair-hk" checked>
           <span>Also unpair lock and delete stored HomeKit key</span>
         </label>
       </div>
@@ -1505,7 +1526,7 @@
   <!-- 6. Scene Builder Dialog -->
   <dialog id="scene-dialog" closedby="any" aria-labelledby="scene-dialog-title">
     <div class="dialog-head">
-      <h1 id="scene-dialog-title">New scene</h1>
+      <h2 id="scene-dialog-title">New scene</h2>
       <button type="button" class="compact" data-close-dialog="scene-dialog" aria-label="Close scene dialog">Close</button>
     </div>
     <p class="section-sub">Trigger multiple Bluetooth devices in sequence with one tap or schedule.</p>
@@ -1535,7 +1556,7 @@
   <!-- 7. Schedule Builder Dialog -->
   <dialog id="schedule-dialog" closedby="any" aria-labelledby="schedule-dialog-title">
     <div class="dialog-head">
-      <h1 id="schedule-dialog-title">New schedule</h1>
+      <h2 id="schedule-dialog-title">New schedule</h2>
       <button type="button" class="compact" data-close-dialog="schedule-dialog" aria-label="Close schedule dialog">Close</button>
     </div>
     <p class="section-sub">Run a saved device command or scene automatically at a set local time.</p>
@@ -1595,15 +1616,30 @@
         pendingRemoveMac: "",
         pendingRemoveIsHomeKit: false,
         setupEditMode: false,
+        editingEntry: null,
         integrateContext: null,
       };
 
       // Capture QR #token=... fragment into sessionStorage and strip it from the address bar
       if (window.location.hash && window.location.hash.startsWith("#token=")) {
-        const rawTok = decodeURIComponent(window.location.hash.slice("#token=".length)).trim();
-        if (rawTok) sessionStorage.setItem(TOKEN_STORAGE_KEY, rawTok);
+        try {
+          const rawTok = decodeURIComponent(window.location.hash.slice("#token=".length)).trim();
+          if (rawTok) sessionStorage.setItem(TOKEN_STORAGE_KEY, rawTok);
+        } catch {
+          // Ignore malformed percent-encoding in fragment
+        }
         history.replaceState(null, "", window.location.pathname + window.location.search);
       }
+
+      const resetAuthTokenVisibility = () => {
+        const input = document.getElementById("auth-token-input");
+        const btn = document.getElementById("btn-toggle-token");
+        if (input) input.type = "password";
+        if (btn) {
+          btn.setAttribute("aria-pressed", "false");
+          btn.textContent = "Show";
+        }
+      };
 
       const openModal = (dialogOrId) => {
         const dlg = typeof dialogOrId === "string" ? document.getElementById(dialogOrId) : dialogOrId;
@@ -1642,6 +1678,9 @@
         dialog.addEventListener("close", () => {
           const val = dialog.returnValue;
           dialog.returnValue = "";
+          if (dialog.id === "auth-dialog") {
+            resetAuthTokenVisibility();
+          }
           if (dialog.id === "remove-dialog" && val === "delete" && state.pendingRemoveName) {
             const target = state.pendingRemoveName;
             const targetMac = state.pendingRemoveMac;
@@ -1875,6 +1914,8 @@
         banner.className = "feedback-banner";
         if (kind === "error") banner.classList.add("is-error");
         if (kind === "ok") banner.classList.add("is-ok");
+        banner.setAttribute("role", kind === "error" ? "alert" : "status");
+        banner.setAttribute("aria-live", kind === "error" ? "assertive" : "polite");
         textNode.textContent = message;
         banner.hidden = false;
       };
@@ -2145,7 +2186,11 @@
             if (pSpec.choices && pSpec.choices.length) {
               const sel = el("select", { id: fId, name: pKey });
               for (const ch of pSpec.choices) {
-                sel.append(el("option", { value: ch, textContent: ch }));
+                const opt = el("option", { value: ch, textContent: ch });
+                if (pSpec.default !== null && pSpec.default !== undefined && String(ch) === String(pSpec.default)) {
+                  opt.selected = true;
+                }
+                sel.append(opt);
               }
               inputs[pKey] = () => sel.value;
               genericForm.append(el("label", { for: fId, textContent: `${sentenceCase(cmdName)}: ${pKey}` }), sel);
@@ -2230,6 +2275,7 @@
             type: "button",
             className: "compact",
             textContent: "Shortcuts and API",
+            "aria-label": `Shortcuts and API for ${headingText}`,
           });
           apiBtn.addEventListener("click", () => openIntegrationDialog(name, entry, driverMeta));
 
@@ -2238,6 +2284,7 @@
             type: "button",
             className: "compact",
             textContent: isHomeKitLock ? "Status" : "Battery",
+            "aria-label": `${isHomeKitLock ? "Check status" : "Check battery"} for ${headingText}`,
           });
           battBtn.addEventListener("click", async () => {
             battBtn.disabled = true;
@@ -2274,6 +2321,7 @@
             type: "button",
             className: "compact",
             textContent: "Edit",
+            "aria-label": `Edit ${headingText}`,
           });
           editBtn.addEventListener("click", () => openEditDeviceDialog(name, entry));
 
@@ -2281,6 +2329,7 @@
             type: "button",
             className: "compact danger",
             textContent: "Remove",
+            "aria-label": `Remove ${headingText}`,
           });
           delBtn.addEventListener("click", () => {
             state.pendingRemoveName = name;
@@ -2322,25 +2371,44 @@
 
       const performRemoveDevice = async (deviceName, unpairMac = "") => {
         try {
+          let unpairWarning = "";
+          let remoteUnpaired = true;
           if (unpairMac) {
             try {
-              await apiFetch(`/homekit/pairings/${encodeURIComponent(unpairMac)}`, { method: "DELETE" });
+              const res = await apiFetch(`/homekit/pairings/${encodeURIComponent(unpairMac)}`, { method: "DELETE" });
+              if (res && res.remote_unpaired === false) {
+                remoteUnpaired = false;
+              }
             } catch (unpairErr) {
-              console.warn("HomeKit unpair skipped during remove:", unpairErr);
+              unpairWarning = unpairErr.message || "HomeKit unpair failed";
             }
           }
           await apiFetch(`/devices/${encodeURIComponent(deviceName)}`, { method: "DELETE" });
-          showBanner(
-            unpairMac ? `Removed and unpaired ${deviceName}` : `Removed ${deviceName}`,
-            "ok"
-          );
-          await loadCoreData();
+          if (unpairWarning) {
+            showBanner(
+              `Removed ${deviceName}, but HomeKit unpair failed (${unpairWarning}). Unpair it from Pair HomeKit lock.`,
+              "error"
+            );
+          } else if (unpairMac && !remoteUnpaired) {
+            showBanner(
+              `Removed ${deviceName} and deleted local HomeKit key (lock was unreachable over BLE; factory-reset lock if re-pairing).`,
+              "ok"
+            );
+          } else {
+            showBanner(
+              unpairMac ? `Removed and unpaired ${deviceName}` : `Removed ${deviceName}`,
+              "ok"
+            );
+          }
+          await refreshDevicesAndDrivers();
           for (const dev of state.scannedDevices) {
             if (dev.fingerprint.already_registered === deviceName) {
               dev.fingerprint.already_registered = null;
             }
           }
           renderScanResults();
+          const heading = document.getElementById("my-devices-heading");
+          if (heading) heading.focus({ preventScroll: true });
         } catch (err) {
           showBanner(err.message, "error");
         }
@@ -2451,7 +2519,7 @@
             revBtn.disabled = true;
             try {
               await apiFetch(`/webhooks/${encodeURIComponent(tok)}`, { method: "DELETE" });
-              await loadCoreData();
+              await refreshWebhooks();
               renderWebhooksForDevice(deviceName);
               const statusEl = document.getElementById("integrate-dialog-status");
               statusEl.textContent = "Revoked Shortcut link";
@@ -2510,7 +2578,7 @@
             method: "POST",
             body: JSON.stringify({ device: ctx.name, command: cmdName, params, label: `${ctx.name} ${cmdName}` }),
           });
-          await loadCoreData();
+          await refreshWebhooks();
           renderWebhooksForDevice(ctx.name);
           const copied = await copyText(`${window.location.origin}${res.path}`);
           statusEl.textContent = copied
@@ -2548,6 +2616,11 @@
           tagLabel = "Personal device";
         }
 
+        const titleText =
+          fp.brand && fp.brand !== "Unknown" && fp.brand !== "Unnamed Beacon"
+            ? fp.product
+            : item.name || fp.product;
+
         const cardNote = el("p", { className: "card-live-note", role: "status", "aria-live": "polite", hidden: "" });
         const actionRow = el("div", { className: "card-footer" });
         const leftActions = el("div", { className: "footer-btn-group" });
@@ -2564,6 +2637,7 @@
             type: "button",
             className: "primary compact",
             textContent: "Pair with HomeKit code",
+            "aria-label": `Pair ${titleText} with HomeKit code`,
           });
           pairBtn.addEventListener("click", () => openHomeKitPairDialog(item));
           leftActions.append(pairBtn);
@@ -2572,6 +2646,7 @@
             type: "button",
             className: "primary compact",
             textContent: "Set up",
+            "aria-label": `Set up ${titleText}`,
           });
           setupBtn.addEventListener("click", () => openSetupDialog(item));
 
@@ -2579,6 +2654,7 @@
             type: "button",
             className: "compact",
             textContent: "Test",
+            "aria-label": `Test ${titleText}`,
           });
           testBtn.addEventListener("click", async () => {
             testBtn.disabled = true;
@@ -2604,6 +2680,7 @@
             type: "button",
             className: "compact",
             textContent: "Inspect and build profile",
+            "aria-label": `Inspect and build profile for ${titleText}`,
           });
           buildBtn.addEventListener("click", () => openStudioDialog(item));
           leftActions.append(buildBtn);
@@ -2617,15 +2694,11 @@
             type: "button",
             className: "compact",
             textContent: "Inspect GATT",
+            "aria-label": `Inspect GATT for ${titleText}`,
           });
           inspectBtn.addEventListener("click", () => openStudioDialog(item));
           actionRow.append(inspectBtn);
         }
-
-        const titleText =
-          fp.brand && fp.brand !== "Unknown" && fp.brand !== "Unnamed Beacon"
-            ? fp.product
-            : item.name || fp.product;
 
         const readingParts = [];
         const r = item.readings || {};
@@ -2754,7 +2827,9 @@
 
       const openSetupDialog = (item) => {
         state.setupEditMode = false;
+        state.editingEntry = null;
         setDialogAlert("setup-dialog-alert", "");
+        document.getElementById("setup-form").reset();
         const fp = item.fingerprint;
         document.getElementById("setup-dialog-title").textContent = "Set up device";
         document.getElementById("setup-submit-btn").textContent = "Save device";
@@ -2769,8 +2844,59 @@
         openModal("setup-dialog");
       };
 
+      const loadHomeKitPairingsInDialog = async () => {
+        const wrap = document.getElementById("hk-pairings-wrap");
+        const list = document.getElementById("hk-pairings-list");
+        list.replaceChildren();
+        try {
+          const data = await apiFetch("/homekit/pairings", {}, { suppressAuthModal: true });
+          const pairings = data.pairings || [];
+          if (pairings.length === 0) {
+            wrap.hidden = true;
+            return;
+          }
+          wrap.hidden = false;
+          for (const p of pairings) {
+            const displayName = p.name || p.alias;
+            const label = displayName ? `${displayName} (${p.mac})` : p.mac;
+            const unpairBtn = el("button", {
+              type: "button",
+              className: "compact danger",
+              textContent: "Unpair",
+              "aria-label": `Unpair ${label}`,
+            });
+            unpairBtn.addEventListener("click", async () => {
+              setDialogAlert("hk-dialog-alert", "");
+              unpairBtn.disabled = true;
+              try {
+                const res = await apiFetch(`/homekit/pairings/${encodeURIComponent(p.mac)}`, { method: "DELETE" });
+                await loadHomeKitPairingsInDialog();
+                showBanner(
+                  res && res.remote_unpaired === false
+                    ? `Deleted local HomeKit key for ${p.mac} (lock was unreachable over BLE).`
+                    : `Unpaired HomeKit lock ${p.mac}.`,
+                  "ok"
+                );
+              } catch (err) {
+                setDialogAlert("hk-dialog-alert", err.message);
+                unpairBtn.disabled = false;
+              }
+            });
+            list.append(
+              el("li", { className: "custom-drv-item" }, [
+                el("span", { textContent: label }),
+                unpairBtn,
+              ])
+            );
+          }
+        } catch {
+          wrap.hidden = true;
+        }
+      };
+
       const openHomeKitPairDialog = (item) => {
         setDialogAlert("hk-dialog-alert", "");
+        document.getElementById("homekit-pair-form").reset();
         const fp = (item && item.fingerprint) || {};
         const mac = (item && item.mac) || "";
         document.getElementById("hk-detected-summary").textContent = mac
@@ -2780,6 +2906,7 @@
         document.getElementById("hk-desc").value = fp.product || "Front door lock";
         document.getElementById("hk-name").value = fp.suggested_name || slugify(fp.product || "front_door_lock");
         document.getElementById("hk-mac").value = mac;
+        void loadHomeKitPairingsInDialog();
         openModal("homekit-pair-dialog");
       };
 
@@ -2805,8 +2932,15 @@
             body: JSON.stringify(payload),
           });
           document.getElementById("homekit-pair-dialog").close();
-          await refreshAll();
+          await refreshDevicesAndDrivers();
           const savedName = (res.saved && res.saved.name) || payload.name;
+          const savedMac = ((res.saved && res.saved.device && res.saved.device.mac) || payload.mac).toUpperCase();
+          for (const dev of state.scannedDevices) {
+            if (dev.mac.toUpperCase() === savedMac) {
+              dev.fingerprint.already_registered = savedName;
+            }
+          }
+          renderScanResults();
           showBanner(`Paired and saved '${savedName}' via local HomeKit BLE.`, "ok");
         } catch (err) {
           setDialogAlert("hk-dialog-alert", err.message);
@@ -2818,7 +2952,9 @@
 
       const openEditDeviceDialog = (name, entry) => {
         state.setupEditMode = true;
+        state.editingEntry = entry;
         setDialogAlert("setup-dialog-alert", "");
+        document.getElementById("setup-form").reset();
         document.getElementById("setup-dialog-title").textContent = `Edit ${name}`;
         document.getElementById("setup-submit-btn").textContent = "Save changes";
         populateDriverSelect(entry.driver);
@@ -2865,13 +3001,13 @@
         setDialogAlert("setup-dialog-alert", "");
         const form = e.currentTarget;
         if (!form.checkValidity()) {
-          const firstInvalid = form.querySelector(":invalid");
-          if (firstInvalid) firstInvalid.focus();
+          form.reportValidity();
           return;
         }
         const submitBtn = document.getElementById("setup-submit-btn");
         submitBtn.disabled = true;
         try {
+          const prevEntry = state.setupEditMode ? state.editingEntry : null;
           const payload = {
             name: document.getElementById("setup-name").value.trim(),
             driver: document.getElementById("setup-driver").value,
@@ -2879,6 +3015,16 @@
             description: document.getElementById("setup-desc").value.trim(),
             overwrite: state.setupEditMode,
           };
+          if (prevEntry) {
+            if (prevEntry.adapter !== undefined && prevEntry.adapter !== null) payload.adapter = prevEntry.adapter;
+            if (prevEntry.connect_timeout !== undefined && prevEntry.connect_timeout !== null) {
+              payload.connect_timeout = prevEntry.connect_timeout;
+            }
+            if (prevEntry.retries !== undefined && prevEntry.retries !== null) payload.retries = prevEntry.retries;
+            if (prevEntry.default_params !== undefined && prevEntry.default_params !== null) {
+              payload.default_params = prevEntry.default_params;
+            }
+          }
           const saved = await apiFetch("/devices", {
             method: "POST",
             body: JSON.stringify(payload),
@@ -2888,9 +3034,13 @@
             state.setupEditMode ? `Updated ${saved.name}` : `Saved ${saved.name} — ready under My devices`,
             "ok"
           );
-          await loadCoreData();
+          await refreshDevicesAndDrivers();
+          const newMacUpper = saved.device.mac.toUpperCase();
           for (const dev of state.scannedDevices) {
-            if (dev.mac.toUpperCase() === saved.device.mac.toUpperCase()) {
+            if (dev.fingerprint.already_registered === saved.name && dev.mac.toUpperCase() !== newMacUpper) {
+              dev.fingerprint.already_registered = null;
+            }
+            if (dev.mac.toUpperCase() === newMacUpper) {
               dev.fingerprint.already_registered = saved.name;
             }
           }
@@ -2905,12 +3055,31 @@
       // --- Custom Device Studio ---
       let cmdRowCounter = 0;
 
+      const syncStudioCommandRequired = () => {
+        const hasSlider = Boolean(document.getElementById("slider-cmd-name").value.trim());
+        const rows = [...document.querySelectorAll("#studio-cmd-list [data-cmd-row]")];
+        for (let idx = 0; idx < rows.length; idx += 1) {
+          const inputs = rows[idx].querySelectorAll("input");
+          const cVal = inputs[0].value.trim();
+          const hVal = inputs[1].value.trim();
+          const bothEmpty = !cVal && !hVal;
+          const req = hasSlider ? !bothEmpty : idx === 0 || !bothEmpty;
+          inputs[0].required = req;
+          inputs[1].required = req;
+          if (!req) {
+            syncAria(inputs[0]);
+            syncAria(inputs[1]);
+          }
+        }
+      };
+
       const refreshCommandRowRemoveState = () => {
         const rows = document.querySelectorAll("#studio-cmd-list [data-cmd-row]");
         for (const r of rows) {
           const btn = r.querySelector("[data-remove-cmd]");
           if (btn) btn.disabled = rows.length <= 1;
         }
+        syncStudioCommandRequired();
       };
 
       const addStudioCommandRow = (cmdName = "", hexVal = "") => {
@@ -2949,6 +3118,8 @@
         });
         syncAria(nameInput);
         syncAria(hexInput);
+        nameInput.addEventListener("input", syncStudioCommandRequired);
+        hexInput.addEventListener("input", syncStudioCommandRequired);
 
         const removeBtn = el("button", {
           type: "button",
@@ -3003,13 +3174,14 @@
             type: "button",
             className: "compact danger",
             textContent: "Delete",
+            "aria-label": `Delete profile ${drv.name}`,
           });
           delBtn.addEventListener("click", async () => {
             setDialogAlert("studio-dialog-alert", "");
             delBtn.disabled = true;
             try {
               await apiFetch(`/drivers/yaml/${encodeURIComponent(drv.id)}`, { method: "DELETE" });
-              await loadCoreData();
+              await refreshDevicesAndDrivers();
               renderCustomDriversInStudio();
             } catch (err) {
               setDialogAlert("studio-dialog-alert", err.message);
@@ -3028,6 +3200,7 @@
 
       const openStudioDialog = (scannedItem = null) => {
         setDialogAlert("studio-dialog-alert", "");
+        document.getElementById("studio-form").reset();
         document.getElementById("gatt-results").replaceChildren();
         document.getElementById("studio-test-status").textContent = "";
         document.getElementById("studio-yaml-preview-wrap").hidden = true;
@@ -3065,6 +3238,7 @@
 
       document.getElementById("btn-open-studio").addEventListener("click", () => openStudioDialog(null));
       document.getElementById("btn-add-cmd-row").addEventListener("click", () => addStudioCommandRow("", ""));
+      document.getElementById("slider-cmd-name").addEventListener("input", syncStudioCommandRequired);
 
       document.getElementById("btn-inspect-gatt").addEventListener("click", async () => {
         setDialogAlert("studio-dialog-alert", "");
@@ -3170,15 +3344,20 @@
         btn.disabled = true;
         logEl.textContent = "Listening for live notifications (5s)…";
         try {
+          const listenPayload = {
+            characteristic_uuid: notifyUuid,
+            duration: 5.0,
+            response: document.getElementById("studio-response").checked,
+          };
+          const writeUuid = document.getElementById("studio-char-uuid").value.trim();
+          const writeHex = document.getElementById("studio-test-hex").value.trim();
+          if (writeUuid && writeHex) {
+            listenPayload.write_uuid = writeUuid;
+            listenPayload.write_payload_hex = writeHex;
+          }
           const res = await apiFetch(`/explore/${encodeURIComponent(mac)}/listen`, {
             method: "POST",
-            body: JSON.stringify({
-              characteristic_uuid: notifyUuid,
-              duration: 5.0,
-              write_uuid: document.getElementById("studio-char-uuid").value.trim() || null,
-              write_payload_hex: document.getElementById("studio-test-hex").value.trim() || null,
-              response: document.getElementById("studio-response").checked,
-            }),
+            body: JSON.stringify(listenPayload),
           });
           if (res.count === 0) {
             logEl.textContent = `No notifications received in ${Math.round(res.duration_ms)} ms.`;
@@ -3253,6 +3432,7 @@
       document.getElementById("studio-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         setDialogAlert("studio-dialog-alert", "");
+        syncStudioCommandRequired();
         const form = e.currentTarget;
         const alsoSaveDevice = document.getElementById("studio-also-save-device").checked;
         const mac = document.getElementById("studio-mac").value.trim();
@@ -3266,8 +3446,7 @@
           return;
         }
         if (!form.checkValidity()) {
-          const firstInvalid = form.querySelector(":invalid");
-          if (firstInvalid) firstInvalid.focus();
+          form.reportValidity();
           return;
         }
 
@@ -3294,10 +3473,19 @@
           const sliderCmd = document.getElementById("slider-cmd-name").value.trim();
           const sliderPrefix = normalizeHexString(document.getElementById("slider-prefix-hex").value);
           const sliderSuffix = normalizeHexString(document.getElementById("slider-suffix-hex").value);
+          const hexByteRe = /^([0-9a-f]{2})*$/;
+          if (!sliderCmd && (sliderPrefix || sliderSuffix)) {
+            setDialogAlert("studio-dialog-alert", "Enter a slider command name or clear prefix/suffix hex.");
+            document.getElementById("slider-cmd-name").focus();
+            return;
+          }
           if (sliderCmd) {
+            if (!hexByteRe.test(sliderPrefix) || !hexByteRe.test(sliderSuffix)) {
+              setDialogAlert("studio-dialog-alert", "Slider prefix and suffix must be even-length hex bytes.");
+              return;
+            }
             if (commands[sliderCmd]) {
               setDialogAlert("studio-dialog-alert", `Slider command '${sliderCmd}' collides with a static command of the same name.`);
-              submitBtn.disabled = false;
               return;
             }
             const rawMin = document.getElementById("slider-min").value;
@@ -3306,7 +3494,6 @@
             const sMax = rawMax === "" ? 100 : parseInt(rawMax, 10);
             if (!Number.isFinite(sMin) || !Number.isFinite(sMax) || sMin >= sMax) {
               setDialogAlert("studio-dialog-alert", "Slider min value must be less than max value.");
-              submitBtn.disabled = false;
               return;
             }
             commands[sliderCmd] = {
@@ -3316,6 +3503,11 @@
                 [sliderCmd]: { type: "int", min: sMin, max: sMax, default: Math.round((sMin + sMax) / 2) },
               },
             };
+          }
+
+          if (Object.keys(commands).length === 0) {
+            setDialogAlert("studio-dialog-alert", "Add at least one named command or slider command.");
+            return;
           }
 
           const profileBody = {
@@ -3334,7 +3526,6 @@
           });
 
           let savedDeviceNote = "";
-          await loadCoreData();
           if (alsoSaveDevice && mac) {
             const usedNames = new Set(Object.keys(state.devices));
             let devName = slugify(driverId);
@@ -3354,9 +3545,15 @@
               }),
             });
             savedDeviceNote = ` and added ${devName}`;
-            await loadCoreData();
+            for (const dev of state.scannedDevices) {
+              if (dev.mac.toUpperCase() === mac.toUpperCase()) {
+                dev.fingerprint.already_registered = devName;
+              }
+            }
+            renderScanResults();
           }
 
+          await refreshDevicesAndDrivers();
           renderCustomDriversInStudio();
           document.getElementById("studio-yaml-code").textContent = drvRes.yaml || "";
           document.getElementById("studio-yaml-preview-wrap").hidden = false;
@@ -3379,6 +3576,8 @@
 
       document.getElementById("btn-open-auth").addEventListener("click", () => {
         setDialogAlert("auth-dialog-alert", "");
+        document.getElementById("auth-form").reset();
+        resetAuthTokenVisibility();
         document.getElementById("auth-token-input").value = getToken();
         openModal("auth-dialog");
       });
@@ -3412,8 +3611,7 @@
         setDialogAlert("auth-dialog-alert", "");
         const form = e.currentTarget;
         if (!form.checkValidity()) {
-          const firstInvalid = form.querySelector(":invalid");
-          if (firstInvalid) firstInvalid.focus();
+          form.reportValidity();
           return;
         }
         const candidate = document.getElementById("auth-token-input").value.trim();
@@ -3453,7 +3651,13 @@
 
         const grid = el("ul", { className: "card-grid" });
         for (const [sName, scene] of sceneEntries) {
-          const runBtn = el("button", { type: "button", className: "primary compact", textContent: "Run scene" });
+          const sceneTitle = scene.label || sentenceCase(sName);
+          const runBtn = el("button", {
+            type: "button",
+            className: "primary compact",
+            textContent: "Run scene",
+            "aria-label": `Run scene ${sceneTitle}`,
+          });
           runBtn.addEventListener("click", async () => {
             runBtn.disabled = true;
             try {
@@ -3465,12 +3669,17 @@
               runBtn.disabled = false;
             }
           });
-          const delBtn = el("button", { type: "button", className: "compact danger", textContent: "Delete" });
+          const delBtn = el("button", {
+            type: "button",
+            className: "compact danger",
+            textContent: "Delete",
+            "aria-label": `Delete scene ${sceneTitle}`,
+          });
           delBtn.addEventListener("click", async () => {
             delBtn.disabled = true;
             try {
               await apiFetch(`/scenes/${encodeURIComponent(sName)}`, { method: "DELETE" });
-              await loadCoreData();
+              await refreshAutomations();
             } catch (err) {
               showBanner(err.message, "error");
               delBtn.disabled = false;
@@ -3481,7 +3690,7 @@
             el("li", { className: "card" }, [
               el("div", { className: "card-top" }, [
                 el("div", {}, [
-                  el("h3", { textContent: scene.label || sentenceCase(sName) }),
+                  el("h3", { textContent: sceneTitle }),
                   el("p", { className: "meta-row", textContent: summary }),
                 ]),
                 el("span", { className: "tag", textContent: "Scene" }),
@@ -3492,10 +3701,12 @@
         }
 
         for (const [sid, sched] of schedEntries) {
+          const schedTitle = sched.label || sentenceCase(sid);
           const toggleBtn = el("button", {
             type: "button",
             className: "compact",
             textContent: sched.enabled ? "Pause" : "Resume",
+            "aria-label": `${sched.enabled ? "Pause" : "Resume"} schedule ${schedTitle}`,
           });
           toggleBtn.addEventListener("click", async () => {
             toggleBtn.disabled = true;
@@ -3504,18 +3715,23 @@
                 method: "PATCH",
                 body: JSON.stringify({ enabled: !sched.enabled }),
               });
-              await loadCoreData();
+              await refreshAutomations();
             } catch (err) {
               showBanner(err.message, "error");
               toggleBtn.disabled = false;
             }
           });
-          const delBtn = el("button", { type: "button", className: "compact danger", textContent: "Delete" });
+          const delBtn = el("button", {
+            type: "button",
+            className: "compact danger",
+            textContent: "Delete",
+            "aria-label": `Delete schedule ${schedTitle}`,
+          });
           delBtn.addEventListener("click", async () => {
             delBtn.disabled = true;
             try {
               await apiFetch(`/schedules/${encodeURIComponent(sid)}`, { method: "DELETE" });
-              await loadCoreData();
+              await refreshAutomations();
             } catch (err) {
               showBanner(err.message, "error");
               delBtn.disabled = false;
@@ -3527,7 +3743,7 @@
             el("li", { className: "card" }, [
               el("div", { className: "card-top" }, [
                 el("div", {}, [
-                  el("h3", { textContent: sched.label || sentenceCase(sid) }),
+                  el("h3", { textContent: schedTitle }),
                   el("p", {
                     className: "meta-row tabular",
                     textContent: `${sched.time} (${(sched.days || []).join(", ")}) · ${targetDesc}`,
@@ -3596,6 +3812,7 @@
           return;
         }
         setDialogAlert("scene-dialog-alert", "");
+        document.getElementById("scene-form").reset();
         document.getElementById("scene-label").value = "";
         const slugInput = document.getElementById("scene-name");
         slugInput.value = "";
@@ -3621,8 +3838,7 @@
         setDialogAlert("scene-dialog-alert", "");
         const form = e.currentTarget;
         if (!form.checkValidity()) {
-          const firstInvalid = form.querySelector(":invalid");
-          if (firstInvalid) firstInvalid.focus();
+          form.reportValidity();
           return;
         }
         const submitBtn = document.getElementById("scene-submit-btn");
@@ -3649,7 +3865,7 @@
             }),
           });
           document.getElementById("scene-dialog").close();
-          await loadCoreData();
+          await refreshAutomations();
         } catch (err) {
           setDialogAlert("scene-dialog-alert", err.message);
         } finally {
@@ -3685,6 +3901,7 @@
           return;
         }
         setDialogAlert("schedule-dialog-alert", "");
+        document.getElementById("schedule-form").reset();
         document.getElementById("sched-label").value = "";
         document.getElementById("sched-time").value = "07:00";
         for (const cb of document.querySelectorAll("#sched-days-group input[type='checkbox']")) {
@@ -3703,8 +3920,7 @@
         setDialogAlert("schedule-dialog-alert", "");
         const form = e.currentTarget;
         if (!form.checkValidity()) {
-          const firstInvalid = form.querySelector(":invalid");
-          if (firstInvalid) firstInvalid.focus();
+          form.reportValidity();
           return;
         }
         const days = [...document.querySelectorAll("#sched-days-group input:checked")].map((cb) => cb.value);
@@ -3747,7 +3963,7 @@
             }),
           });
           document.getElementById("schedule-dialog").close();
-          await loadCoreData();
+          await refreshAutomations();
         } catch (err) {
           setDialogAlert("schedule-dialog-alert", err.message);
         } finally {
@@ -3755,7 +3971,34 @@
         }
       });
 
-      // --- Initial Bootstrap ---
+      // --- Targeted Refreshes & Initial Bootstrap ---
+      const refreshDevicesAndDrivers = async () => {
+        const [drvData, devData] = await Promise.all([
+          apiFetch("/drivers", {}, { suppressAuthModal: true }),
+          apiFetch("/devices", {}, { suppressAuthModal: true }),
+        ]);
+        state.drivers = drvData.drivers || [];
+        state.driverMap = new Map(state.drivers.map((d) => [d.id, d]));
+        state.devices = devData.devices || {};
+        renderHealth();
+        renderDevices();
+      };
+
+      const refreshAutomations = async () => {
+        const [scData, shData] = await Promise.all([
+          apiFetch("/scenes", {}, { suppressAuthModal: true }),
+          apiFetch("/schedules", {}, { suppressAuthModal: true }),
+        ]);
+        state.scenes = scData.scenes || {};
+        state.schedules = shData.schedules || {};
+        renderAutomations();
+      };
+
+      const refreshWebhooks = async () => {
+        const whData = await apiFetch("/webhooks", {}, { suppressAuthModal: true });
+        state.webhooks = whData.webhooks || {};
+      };
+
       const loadCoreData = async () => {
         try {
           const healthResp = await fetch("/health");

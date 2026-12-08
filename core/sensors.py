@@ -49,13 +49,61 @@ _BTHOME_SKIP_LEN: dict[int, int] = {
     0x0C: 2,  # voltage
     0x0D: 2,  # pm2.5
     0x0E: 2,  # pm10
+    0x0F: 1,  # generic boolean
     0x10: 1,  # binary power
     0x11: 1,  # binary opening
+    0x12: 2,  # co2
+    0x13: 2,  # tvoc
+    0x14: 2,  # moisture uint16
     0x15: 1,  # binary battery
+    0x16: 1,  # binary battery charging
+    0x17: 1,  # binary carbon monoxide
+    0x18: 1,  # binary cold
+    0x19: 1,  # binary connectivity
+    0x1A: 1,  # binary door
+    0x1B: 1,  # binary garage door
+    0x1C: 1,  # binary gas
+    0x1D: 1,  # binary heat
+    0x1E: 1,  # binary light
+    0x1F: 1,  # binary lock
+    0x20: 1,  # binary moisture
     0x21: 1,  # binary motion
-    0x2F: 1,  # moisture
+    0x22: 1,  # binary moving
+    0x23: 1,  # binary occupancy
+    0x24: 1,  # binary plug
+    0x25: 1,  # binary presence
+    0x26: 1,  # binary problem
+    0x27: 1,  # binary running
+    0x28: 1,  # binary safety
+    0x29: 1,  # binary smoke
+    0x2A: 1,  # binary sound
+    0x2B: 1,  # binary tamper
+    0x2C: 1,  # binary vibration
+    0x2D: 1,  # binary window
+    0x2F: 1,  # moisture uint8
     0x3A: 1,  # button event
     0x3C: 2,  # dimmer event
+    0x3D: 2,  # count uint16
+    0x3E: 4,  # count uint32
+    0x3F: 2,  # rotation
+    0x40: 2,  # distance mm
+    0x41: 2,  # distance m
+    0x42: 3,  # duration
+    0x43: 2,  # current
+    0x44: 2,  # speed
+    0x46: 1,  # uv index
+    0x47: 2,  # volume 0.1L
+    0x48: 2,  # volume mL
+    0x49: 2,  # volume flow rate
+    0x4A: 2,  # voltage 0.1V
+    0x4B: 3,  # gas 0.001 m3
+    0x4C: 4,  # gas uint32
+    0x4D: 4,  # energy uint32
+    0x4E: 4,  # volume uint32
+    0x4F: 4,  # water uint32
+    0x50: 4,  # timestamp
+    0x51: 2,  # acceleration
+    0x52: 2,  # gyroscope
 }
 
 
@@ -102,6 +150,13 @@ def _decode_bthome_v2(sd_hex: str) -> dict[str, Any]:
             val = struct.unpack_from("<h", raw, idx)[0]
             readings["temperature_c"] = round(val * 0.1, 1)
             idx += 2
+        elif obj_id in {0x53, 0x54} and idx + 1 <= len(raw):  # length-prefixed text / raw
+            var_len = raw[idx]
+            idx += 1
+            if idx + var_len <= len(raw):
+                idx += var_len
+            else:
+                break
         elif obj_id in _BTHOME_SKIP_LEN and idx + _BTHOME_SKIP_LEN[obj_id] <= len(raw):
             idx += _BTHOME_SKIP_LEN[obj_id]
         else:

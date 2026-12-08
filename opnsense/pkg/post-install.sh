@@ -6,10 +6,12 @@ set -eu
 
 APP_DIR="/usr/local/dieengs"
 CONFIG_DIR="/usr/local/etc/dieengs"
+DATA_DIR="${CONFIG_DIR}/data"
 SERVICE_USER="dieengs"
-SERVICE_GROUP="operator"
+SERVICE_GROUP="dieengs"
 PORT="${DIEENGS_PORT:-8000}"
 BLE_ADAPTER="${DIEENGS_BLE_ADAPTER:-usb:0}"
+FREEBSD_PKG_FP="b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438"
 
 log() { printf '[os-dieengs] %s\n' "$*"; }
 die() { printf '[os-dieengs] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -73,19 +75,24 @@ fetch_freebsd_into_venv() {
     _cache="${TMP_WORK}/pkg-cache-${_branch}"
     _db="${TMP_WORK}/pkg-db-${_branch}"
     mkdir -p "${_repos}" "${_cache}" "${_db}"
+    _fp_dir="/usr/share/keys/pkg"
+    if [ ! -d "${_fp_dir}/trusted" ]; then
+        _fp_dir="${TMP_WORK}/freebsd-keys"
+        mkdir -p "${_fp_dir}/trusted" "${_fp_dir}/revoked"
+        cat > "${_fp_dir}/trusted/pkg.freebsd.org.2013102301" <<EOF
+function: "sha256"
+fingerprint: "${FREEBSD_PKG_FP}"
+EOF
+    fi
     cat > "${_repos}/FreeBSD.conf" <<EOF
 FreeBSD: {
   url: "pkg+https://pkg.freebsd.org/\${ABI}/${_branch}",
   mirror_type: "srv",
   signature_type: "fingerprints",
-  fingerprints: "/usr/share/keys/pkg",
+  fingerprints: "${_fp_dir}",
   enabled: yes
 }
 EOF
-    if [ ! -d /usr/share/keys/pkg ]; then
-        sed -i '' 's/signature_type: "fingerprints"/signature_type: "none"/' "${_repos}/FreeBSD.conf"
-        sed -i '' '/fingerprints:/d' "${_repos}/FreeBSD.conf"
-    fi
     pkg -o REPOS_DIR="${_repos}" -o PKG_DBDIR="${_db}" update -q -r FreeBSD
     # shellcheck disable=SC2086
     pkg -o REPOS_DIR="${_repos}" -o PKG_DBDIR="${_db}" fetch -y -r FreeBSD -o "${_cache}" ${_pkgs}
@@ -179,11 +186,14 @@ fi
 
 "${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation "${APP_DIR}"
 
-# 5. Service user, persistent config (never overwritten on upgrade), and CLI link
+# 5. Service user/group (dedicated dieengs group, NOT operator), root-owned env, user-owned data dir
+if ! pw groupshow "${SERVICE_GROUP}" >/dev/null 2>&1; then
+    pw groupadd "${SERVICE_GROUP}"
+fi
 if ! pw usershow "${SERVICE_USER}" >/dev/null 2>&1; then
-    pw useradd "${SERVICE_USER}" -c "DieEngs BLE Bridge" -d /nonexistent -s /usr/sbin/nologin -G "${SERVICE_GROUP}"
+    pw useradd "${SERVICE_USER}" -c "DieEngs BLE Bridge" -d /nonexistent -s /usr/sbin/nologin -g "${SERVICE_GROUP}"
 else
-    pw groupmod "${SERVICE_GROUP}" -m "${SERVICE_USER}" >/dev/null 2>&1 || true
+    pw usermod "${SERVICE_USER}" -g "${SERVICE_GROUP}" >/dev/null 2>&1 || true
 fi
 
 detect_lan_ip() {
@@ -215,19 +225,28 @@ except Exception:
 }
 
 LAN_IP="$(detect_lan_ip)"
-mkdir -p "${CONFIG_DIR}/custom_drivers" /etc/rc.conf.d
-chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "${CONFIG_DIR}"
+mkdir -p "${CONFIG_DIR}" "${DATA_DIR}/custom_drivers" /etc/rc.conf.d
+chown root:"${SERVICE_GROUP}" "${CONFIG_DIR}"
 chmod 0750 "${CONFIG_DIR}"
+chown -R "${SERVICE_USER}:${SERVICE_GROUP}" "${DATA_DIR}"
+chmod 0700 "${DATA_DIR}"
 
-if [ ! -f "${CONFIG_DIR}/devices.yaml" ]; then
-    cp "${APP_DIR}/devices.example.yaml" "${CONFIG_DIR}/devices.yaml"
-    chown "${SERVICE_USER}:${SERVICE_GROUP}" "${CONFIG_DIR}/devices.yaml"
-    chmod 0600 "${CONFIG_DIR}/devices.yaml"
+if [ ! -f "${DATA_DIR}/devices.yaml" ]; then
+    if [ -f "${CONFIG_DIR}/devices.yaml" ]; then
+        mv "${CONFIG_DIR}/devices.yaml" "${DATA_DIR}/devices.yaml"
+    elif [ -f "${APP_DIR}/devices.yaml" ]; then
+        cp "${APP_DIR}/devices.yaml" "${DATA_DIR}/devices.yaml"
+    else
+        printf 'devices: {}\n' > "${DATA_DIR}/devices.yaml"
+    fi
+    chown "${SERVICE_USER}:${SERVICE_GROUP}" "${DATA_DIR}/devices.yaml"
+    chmod 0600 "${DATA_DIR}/devices.yaml"
 fi
 
 ENV_FILE="${CONFIG_DIR}/dieengs.env"
 if [ ! -f "${ENV_FILE}" ]; then
     API_TOKEN="${DIEENGS_API_KEY:-$("${VENV_PY}" -c 'import secrets; print(secrets.token_urlsafe(36))')}"
+    umask 037
     cat > "${ENV_FILE}" <<EOF
 # DieEngs BLE Bridge configuration (OPNsense / FreeBSD)
 DIEENGS_HOST=${LAN_IP}
@@ -235,16 +254,19 @@ DIEENGS_PORT=${PORT}
 DIEENGS_API_KEY=${API_TOKEN}
 DIEENGS_BLE_BACKEND=bumble
 DIEENGS_BLE_ADAPTER=${BLE_ADAPTER}
-DIEENGS_DEVICES_FILE=${CONFIG_DIR}/devices.yaml
-DIEENGS_EXTRA_DRIVERS_DIR=${CONFIG_DIR}/custom_drivers
+DIEENGS_DEVICES_FILE=${DATA_DIR}/devices.yaml
+DIEENGS_EXTRA_DRIVERS_DIR=${DATA_DIR}/custom_drivers
 DIEENGS_LOG_LEVEL=INFO
 EOF
-    chown "${SERVICE_USER}:${SERVICE_GROUP}" "${ENV_FILE}"
-    chmod 0600 "${ENV_FILE}"
+    umask 022
 else
-    LAN_IP="$(awk -F= '/^DIEENGS_HOST=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || echo "${LAN_IP}")"
-    PORT="$(awk -F= '/^DIEENGS_PORT=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || echo "${PORT}")"
+    _env_host="$(awk -F= '/^DIEENGS_HOST=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || true)"
+    _env_port="$(awk -F= '/^DIEENGS_PORT=/{sub(/^[^=]*=/,""); print; exit}' "${ENV_FILE}" 2>/dev/null || true)"
+    LAN_IP="${_env_host:-${LAN_IP}}"
+    PORT="${_env_port:-${PORT}}"
 fi
+chown root:"${SERVICE_GROUP}" "${ENV_FILE}"
+chmod 0640 "${ENV_FILE}"
 
 cat > /etc/rc.conf.d/dieengs <<EOF
 dieengs_enable="YES"
@@ -257,10 +279,8 @@ EOF
 ln -sf "${VENV_DIR}/bin/dieengs" /usr/local/bin/dieengs
 rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json
 service devd restart >/dev/null 2>&1 || true
-if service configd status >/dev/null 2>&1; then
-    service configd restart >/dev/null 2>&1 || true
-fi
+# Do not restart configd inside a pkg hook: OPNsense's Web UI runs pkg under configd.
 /usr/local/etc/rc.d/dieengs onerestart >/dev/null 2>&1 || true
 
 log "Installed! Open http://${LAN_IP}:${PORT} or OPNsense Services > DieEngs BLE Bridge."
-log "API token and settings are in ${ENV_FILE} (chmod 600)."
+log "API token and settings are in ${ENV_FILE} (root:${SERVICE_GROUP} 0640)."

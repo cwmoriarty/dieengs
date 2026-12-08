@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -142,9 +143,13 @@ class HomeKitPairingStore:
                     tmp_path.unlink()
                 except OSError:
                     pass
-            # Single-file Docker bind mounts can raise EBUSY on os.replace.
-            logger.debug("Atomic replace fell back to direct write for %s: %s", self.path, exc)
-            self.path.write_text(payload, encoding="utf-8")
+            # Single-file Docker bind mounts can raise EBUSY/EXDEV on os.replace.
+            if exc.errno not in {errno.EBUSY, errno.EXDEV}:
+                raise
+            logger.debug("Atomic replace fell back to direct 0600 write for %s: %s", self.path, exc)
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
             try:
                 os.chmod(self.path, 0o600)
             except OSError:
@@ -184,23 +189,23 @@ class HomeKitPairingStore:
             "pairing_data": dict(pairing_data),
         }
         async with self._lock:
-            records = self._read_all_sync()
+            records = await asyncio.to_thread(self._read_all_sync)
             records[normalized] = record
-            self._write_all_sync(records)
+            await asyncio.to_thread(self._write_all_sync, records)
         return self._public_summary(record)
 
     async def delete_pairing(self, mac: str) -> bool:
         normalized = normalize_mac(mac)
         async with self._lock:
-            records = self._read_all_sync()
+            records = await asyncio.to_thread(self._read_all_sync)
             if normalized not in records:
                 return False
             del records[normalized]
-            self._write_all_sync(records)
+            await asyncio.to_thread(self._write_all_sync, records)
             return True
 
 
-def _default_controller_factory() -> Any:
+def _default_controller_factory(char_cache: Any | None = None) -> Any:
     try:
         from aiohomekit.characteristic_cache import CharacteristicCacheMemory
         from aiohomekit.controller.ble.controller import BleController
@@ -208,7 +213,7 @@ def _default_controller_factory() -> Any:
         raise HomeKitBLEError(
             "HomeKit BLE support requires 'aiohomekit'. Install it with: pip install aiohomekit"
         ) from exc
-    return BleController(CharacteristicCacheMemory())
+    return BleController(char_cache if char_cache is not None else CharacteristicCacheMemory())
 
 
 class HomeKitBLEBridge:
@@ -221,7 +226,35 @@ class HomeKitBLEBridge:
         controller_factory: Callable[[], Any] | None = None,
     ) -> None:
         self.store = store
-        self._controller_factory = controller_factory or _default_controller_factory
+        self._custom_factory = controller_factory
+        self._char_cache: Any | None = None
+
+    def _create_controller(self) -> Any:
+        if self._custom_factory is not None:
+            return self._custom_factory()
+        if self._char_cache is None:
+            try:
+                from aiohomekit.characteristic_cache import CharacteristicCacheMemory
+
+                self._char_cache = CharacteristicCacheMemory()
+            except ImportError:
+                self._char_cache = None
+        return _default_controller_factory(self._char_cache)
+
+    @staticmethod
+    async def _stop_scanner_only(controller: Any) -> None:
+        """Stop BleController's active BLE scanner before opening a HAP GATT connection."""
+        scanner = getattr(controller, "_scanner", None)
+        if scanner is not None:
+            try:
+                await scanner.stop()
+            except Exception:
+                logger.debug("Ignoring BleController scanner stop cleanup error")
+            finally:
+                try:
+                    controller._scanner = None
+                except AttributeError:
+                    pass
 
     def _find_matching_discovery(
         self,
@@ -287,15 +320,20 @@ class HomeKitBLEBridge:
                 from core.bumble_bleak_shim import install_bumble_bleak_shim
 
                 install_bumble_bleak_shim(bumble_backend)
-            controller = self._controller_factory()
+            controller = self._create_controller()
             pairing: Any = None
             await controller.async_start()
             try:
+                if self._custom_factory is None and getattr(controller, "_scanner", None) is None:
+                    raise HomeKitBLEError(
+                        "Failed to start BLE scanner for HomeKit pairing. Check your Bluetooth adapter."
+                    )
                 discovery = await self._wait_for_discovery(
                     controller,
                     mac=normalized_mac,
                     timeout=timeout,
                 )
+                await self._stop_scanner_only(controller)
                 alias = f"dieengs-{normalized_mac.lower().replace(':', '')}"
                 finish_pairing = await discovery.async_start_pairing(alias)
                 pairing = await finish_pairing(formatted_code)
@@ -350,7 +388,7 @@ class HomeKitBLEBridge:
         timeout: float = 12.0,
     ) -> Any:
         normalized_mac = normalize_mac(mac)
-        record = self.store.get_pairing(normalized_mac)
+        record = await asyncio.to_thread(self.store.get_pairing, normalized_mac)
         if record is None:
             raise HomeKitNotPairedError(
                 f"HomeKit BLE lock {normalized_mac} is not paired yet. "
@@ -365,16 +403,21 @@ class HomeKitBLEBridge:
                 from core.bumble_bleak_shim import install_bumble_bleak_shim
 
                 install_bumble_bleak_shim(bumble_backend)
-            controller = self._controller_factory()
+            controller = self._create_controller()
             pairing: Any = None
             await controller.async_start()
             try:
+                if self._custom_factory is None and getattr(controller, "_scanner", None) is None:
+                    raise HomeKitBLEError(
+                        "Failed to start BLE scanner for HomeKit BLE control. Check your Bluetooth adapter."
+                    )
                 await self._wait_for_discovery(
                     controller,
                     mac=normalized_mac,
                     device_id=device_id or None,
                     timeout=timeout,
                 )
+                await self._stop_scanner_only(controller)
                 alias = f"dieengs-{normalized_mac.lower().replace(':', '')}"
                 pairing = controller.load_pairing(alias, pairing_data)
                 if pairing is None:
@@ -419,7 +462,11 @@ class HomeKitBLEBridge:
                     f"Accessory {normalized_mac} does not expose a HomeKit Lock Target State characteristic."
                 )
             aid, iid = target_key
-            await pairing.put_characteristics([(aid, iid, target_val)])
+            errors = await pairing.put_characteristics([(aid, iid, target_val)])
+            if isinstance(errors, dict) and errors:
+                raise HomeKitBLEError(
+                    f"HomeKit lock {normalized_mac} rejected state write: {errors}"
+                )
 
         await self._with_pairing(ble_manager, normalized_mac, _action, timeout=timeout)
         duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
@@ -484,7 +531,7 @@ class HomeKitBLEBridge:
     ) -> dict[str, Any]:
         """Remove local HomeKit pairing and attempt remote unpair on the lock."""
         normalized_mac = normalize_mac(mac)
-        record = self.store.get_pairing(normalized_mac)
+        record = await asyncio.to_thread(self.store.get_pairing, normalized_mac)
         if record is None:
             return {"mac": normalized_mac, "removed": False, "remote_unpaired": False}
 

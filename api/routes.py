@@ -21,6 +21,7 @@ from core.ble_manager import (
     inspect_ble_environment,
     normalize_mac,
     parse_hex_payload,
+    validate_ble_adapter,
 )
 from core.fingerprints import TOP_BLE_SIGNATURES, fingerprint_device, sort_scanned_devices
 from core.homekit_ble import HomeKitNotPairedError
@@ -33,6 +34,7 @@ from core.registry import (
 )
 from core.sensors import decode_passive_readings
 from drivers.base import (
+    DriverError,
     DriverLoadError,
     InvalidCommandParamsError,
     UnknownCommandError,
@@ -215,7 +217,7 @@ def _map_execution_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, (DuplicateDeviceError, HomeKitNotPairedError)):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
-    if isinstance(exc, (InvalidCommandParamsError, DriverLoadError, ValueError)):
+    if isinstance(exc, (InvalidCommandParamsError, DriverLoadError, DriverError, ValueError)):
         return HTTPException(status_code=_HTTP_422, detail=str(exc))
     if isinstance(exc, BLEQueueFullError):
         return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
@@ -329,14 +331,16 @@ async def create_custom_driver(
 ) -> dict[str, Any]:
     custom_dir: Path = request.app.state.custom_drivers_dir
     driver_registry = request.app.state.driver_registry
-    if driver_registry.has(profile.id) and not driver_registry.get(profile.id).custom:
-        raise HTTPException(
-            status_code=_HTTP_422,
-            detail=(
-                f"Driver id '{profile.id}' is already used by a built-in driver; "
-                f"choose a custom id such as '{profile.id}_custom'."
-            ),
-        )
+    if driver_registry.has(profile.id):
+        existing = driver_registry.get(profile.id)
+        if not existing.custom or existing.tier != "yaml":
+            raise HTTPException(
+                status_code=_HTTP_422,
+                detail=(
+                    f"Driver id '{profile.id}' is already used by a built-in or Python plugin driver; "
+                    f"choose a custom id such as '{profile.id}_custom'."
+                ),
+            )
     try:
         driver, yaml_text = save_custom_yaml_driver(custom_dir, profile)
         driver_registry.register(driver, allow_replace=True)
@@ -363,10 +367,10 @@ async def remove_custom_driver(driver_id: str, request: Request) -> dict[str, An
     except UnknownDriverError as exc:
         raise _map_execution_error(exc) from exc
 
-    if not drv.custom:
+    if not drv.custom or drv.tier != "yaml":
         raise HTTPException(
             status_code=_HTTP_422,
-            detail=f"Built-in driver '{driver_id}' cannot be deleted.",
+            detail=f"Built-in or Python plugin driver '{driver_id}' cannot be deleted.",
         )
     in_use = device_registry.devices_using_driver(driver_id)
     if in_use:
@@ -554,12 +558,14 @@ async def scan_ble(
     adapter: str | None = Query(default=None),
 ) -> dict[str, Any]:
     try:
-        result = await request.app.state.ble_manager.scan(timeout=timeout, adapter=adapter)
-    except BLEError as exc:
+        clean_adapter = validate_ble_adapter(adapter)
+        result = await request.app.state.ble_manager.scan(timeout=timeout, adapter=clean_adapter)
+    except (BLEError, ValueError) as exc:
         raise _map_execution_error(exc) from exc
 
     driver_registry = request.app.state.driver_registry
     existing_map = request.app.state.device_registry.mac_to_name_map()
+    used_names = set(existing_map.values())
     mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
 
     enriched: list[dict[str, Any]] = []
@@ -576,7 +582,9 @@ async def scan_ble(
                 "manufacturer_ids": dev.manufacturer_ids,
                 "service_data": dev.service_data,
                 "readings": readings,
-                "fingerprint": fingerprint_device(dev, driver_registry, existing_map),
+                "fingerprint": fingerprint_device(
+                    dev, driver_registry, existing_map, used_names=used_names
+                ),
             }
         )
     sorted_devices = sort_scanned_devices(enriched)
@@ -801,6 +809,7 @@ async def delete_schedule(schedule_id: str, request: Request) -> dict[str, Any]:
 async def test_unsaved_device(body: TestDeviceRequest, request: Request) -> CommandResponse:
     try:
         normalized_mac = normalize_mac(body.mac)
+        clean_adapter = validate_ble_adapter(body.adapter)
         driver = request.app.state.driver_registry.get(body.driver)
         meta = driver.metadata()
         cmd = body.command or _pick_default_test_command(meta.commands)
@@ -809,7 +818,7 @@ async def test_unsaved_device(body: TestDeviceRequest, request: Request) -> Comm
             normalized_mac,
             cmd,
             body.params,
-            options=BleExecutionOptions(adapter=body.adapter),
+            options=BleExecutionOptions(adapter=clean_adapter),
         )
     except Exception as exc:
         raise _map_execution_error(exc) from exc

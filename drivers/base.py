@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import math
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -61,8 +62,9 @@ class DriverMatchSpec(BaseModel):
 
     @model_validator(mode="after")
     def _normalize_match(self) -> DriverMatchSpec:
-        self.name_prefixes = [p.strip() for p in self.name_prefixes if p.strip()]
-        self.name_contains = [p.strip() for p in self.name_contains if p.strip()]
+        # Preserve intentional trailing spaces (for example 'Desk ' vs 'Desky')
+        self.name_prefixes = [p.lstrip() for p in self.name_prefixes if p.strip()]
+        self.name_contains = [p.lstrip() for p in self.name_contains if p.strip()]
         self.service_uuids = [normalize_uuid(u) for u in self.service_uuids]
         normalized_sd: dict[str, list[str]] = {}
         for raw_uuid, prefixes in self.service_data_prefixes.items():
@@ -105,6 +107,14 @@ class BaseDriver(ABC):
         params: dict[str, Any] | None = None,
     ) -> list[GattWriteStep]:
         """Build GATT write steps for the given command and parameters."""
+
+    def validate_command(
+        self,
+        command: str,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+        """Validate a command and its parameters without opening a BLE connection."""
+        self.build_steps(command, params)
 
     async def execute(
         self,
@@ -149,12 +159,12 @@ class BaseDriverPlugin(BaseDriver, ABC):
             raise InvalidCommandParamsError(f"Missing required parameter '{key}'.")
         if isinstance(raw, bool):
             raise InvalidCommandParamsError(f"Parameter '{key}' must be an integer.")
+        if isinstance(raw, float) and (not math.isfinite(raw) or not raw.is_integer()):
+            raise InvalidCommandParamsError(f"Parameter '{key}' must be a finite integer.")
         try:
             value = int(raw)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise InvalidCommandParamsError(f"Parameter '{key}' must be an integer.") from exc
-        if isinstance(raw, float) and not raw.is_integer():
-            raise InvalidCommandParamsError(f"Parameter '{key}' must be an integer.")
         if value < min_val or value > max_val:
             raise InvalidCommandParamsError(
                 f"Parameter '{key}'={value} must be between {min_val} and {max_val}."

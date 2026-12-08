@@ -101,7 +101,7 @@ class Settings:
     mqtt_tls: bool = False
     mqtt_prefix: str = "dieengs"
     ha_discovery_prefix: str = "homeassistant"
-    mdns_enabled: bool = False
+    mdns_enabled: bool = True
     mdns_hostname: str = "dieengs"
     log_level: str = "INFO"
 

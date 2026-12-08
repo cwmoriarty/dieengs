@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 _MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$")
 _SHORT_UUID_RE = re.compile(r"^[0-9A-Fa-f]{4}([0-9A-Fa-f]{4})?$")
+_ADAPTER_BLUEZ_RE = re.compile(r"^hci[0-9]{1,3}$")
+_ADAPTER_BUMBLE_RE = re.compile(r"^(usb|pyusb):([0-9]{1,3}|[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})$")
 _BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
 _MS_PER_SECOND = 1000
 _HOST_DBUS_SOCKET = Path("/run/host-dbus/system_bus_socket")
@@ -66,6 +68,20 @@ class BLEQueueFullError(BLEError):
 MAX_PAYLOAD_BYTES = 512
 MAX_QUEUE_DEPTH = 64
 MAX_NOTIFY_PACKETS = 200
+
+
+def validate_ble_adapter(adapter: str | None) -> str | None:
+    """Allowlist BLE adapter names (BlueZ hciN or Bumble usb:N / usb:VID:PID)."""
+    if adapter is None:
+        return None
+    cleaned = adapter.strip()
+    if not cleaned:
+        return None
+    if _ADAPTER_BLUEZ_RE.match(cleaned) or _ADAPTER_BUMBLE_RE.match(cleaned):
+        return cleaned
+    raise ValueError(
+        f"Invalid BLE adapter '{adapter}'. Use 'hci0' (Linux BlueZ) or 'usb:0' / 'usb:VID:PID' (OPNsense/Bumble)."
+    )
 
 
 def normalize_mac(address: str) -> str:
@@ -286,10 +302,11 @@ class BleScanResult:
 class _QueuedTask:
     priority: int
     sequence: int
-    future: asyncio.Future[Any] = field(compare=False)
-    runner: Callable[[], Awaitable[Any]] = field(compare=False)
+    future: asyncio.Future[Any] | None = field(compare=False)
+    runner: Callable[[], Awaitable[Any]] | None = field(compare=False)
     counted_write: bool = field(default=False, compare=False)
     running: bool = field(default=False, compare=False)
+    shutdown: bool = field(default=False, compare=False)
 
 
 def _normalize_service_data(raw_sd: Any) -> dict[str, str]:
@@ -443,7 +460,7 @@ class BLEManager:
             self._client_factory = client_factory
             self._scanner_factory = scanner_factory
 
-        self._queue: asyncio.PriorityQueue[_QueuedTask | None] = asyncio.PriorityQueue()
+        self._queue: asyncio.PriorityQueue[_QueuedTask] = asyncio.PriorityQueue()
         self._sequence = 0
         self._worker_task: asyncio.Task[None] | None = None
         self._pending_writes = 0
@@ -484,7 +501,14 @@ class BLEManager:
             return
         self._pause_scan_event.set()
         if not self._worker_task.done():
-            await self._queue.put(None)
+            sentinel = _QueuedTask(
+                priority=-1,
+                sequence=-1,
+                future=None,
+                runner=None,
+                shutdown=True,
+            )
+            await self._queue.put(sentinel)
             try:
                 await asyncio.wait_for(self._worker_task, timeout=5.0)
             except TimeoutError:
@@ -493,9 +517,9 @@ class BLEManager:
         self._worker_task = None
         while not self._queue.empty():
             item = self._queue.get_nowait()
-            if item is not None:
+            if not item.shutdown:
                 self._release_write_slot(item)
-                if not item.future.done():
+                if item.future is not None and not item.future.done():
                     item.future.cancel()
             self._queue.task_done()
         if self._bumble_backend is not None:
@@ -749,7 +773,7 @@ class BLEManager:
         timeout: float | None = None,
         adapter: str | None = None,
     ) -> BleScanResult:
-        effective_adapter = adapter or self.adapter
+        effective_adapter = validate_ble_adapter(adapter) or self.adapter
         existing = self._inflight_scans.get(effective_adapter)
         if existing is not None and not existing.done():
             return await asyncio.shield(existing)
@@ -758,11 +782,18 @@ class BLEManager:
             self._run_bounded_scan(timeout=timeout, effective_adapter=effective_adapter)
         )
         self._inflight_scans[effective_adapter] = task
-        try:
-            return await asyncio.shield(task)
-        finally:
-            if self._inflight_scans.get(effective_adapter) is task and task.done():
+
+        def _cleanup_scan(done_task: asyncio.Task[BleScanResult]) -> None:
+            if self._inflight_scans.get(effective_adapter) is done_task:
                 self._inflight_scans.pop(effective_adapter, None)
+            if not done_task.cancelled():
+                try:
+                    done_task.exception()
+                except asyncio.CancelledError:
+                    pass
+
+        task.add_done_callback(_cleanup_scan)
+        return await asyncio.shield(task)
 
     async def _run_bounded_scan(
         self,
@@ -853,18 +884,22 @@ class BLEManager:
     async def _worker_loop(self) -> None:
         while True:
             item = await self._queue.get()
-            if item is None:
+            if item.shutdown:
                 self._queue.task_done()
                 break
             try:
-                if item.future.cancelled():
+                if item.future is None or item.runner is None or item.future.cancelled():
                     continue
                 item.running = True
                 result = await item.runner()
                 if not item.future.done():
                     item.future.set_result(result)
-            except BaseException as exc:
-                if not item.future.done():
+            except asyncio.CancelledError:
+                if item.future is not None and not item.future.done():
+                    item.future.cancel()
+                raise
+            except Exception as exc:
+                if item.future is not None and not item.future.done():
                     item.future.set_exception(exc)
             finally:
                 self._release_write_slot(item)
@@ -877,7 +912,7 @@ class BLEManager:
         options: BleExecutionOptions | None,
     ) -> Any:
         opts = options or BleExecutionOptions()
-        effective_adapter = opts.adapter or self.adapter
+        effective_adapter = validate_ble_adapter(opts.adapter) or self.adapter
         effective_timeout = float(opts.connect_timeout or self.connect_timeout)
         max_retries = self.retries if opts.retries is None else max(0, int(opts.retries))
 
@@ -980,28 +1015,34 @@ class BLEManager:
             logger.warning("Failed to stop BLE scanner cleanly: %s", exc)
 
     def _build_client(self, mac: str, *, timeout: float, adapter: str | None) -> Any:
-        kwargs: dict[str, Any] = {"timeout": timeout}
-        if adapter:
-            kwargs["adapter"] = adapter
         if self._client_factory is not None:
+            kwargs: dict[str, Any] = {"timeout": timeout}
+            if adapter:
+                kwargs["adapter"] = adapter
             return self._client_factory(mac, **kwargs)
         if bleak is None:
             raise BLEConnectionError(
                 "No BLE backend available. Install 'bleak' (Linux/macOS/Windows) or 'bumble' (FreeBSD/OPNsense)."
             )
-        return bleak.BleakClient(mac, **kwargs)
+        bleak_kwargs: dict[str, Any] = {"timeout": timeout}
+        if adapter and sys.platform == "linux":
+            bleak_kwargs["bluez"] = {"adapter": adapter}
+        return bleak.BleakClient(mac, **bleak_kwargs)
 
     def _build_scanner(self, *, detection_callback: Any, adapter: str | None) -> Any:
-        kwargs: dict[str, Any] = {"detection_callback": detection_callback}
-        if adapter:
-            kwargs["adapter"] = adapter
         if self._scanner_factory is not None:
+            kwargs: dict[str, Any] = {"detection_callback": detection_callback}
+            if adapter:
+                kwargs["adapter"] = adapter
             return self._scanner_factory(**kwargs)
         if bleak is None:
             raise BLEConnectionError(
                 "No BLE backend available. Install 'bleak' (Linux/macOS/Windows) or 'bumble' (FreeBSD/OPNsense)."
             )
-        return bleak.BleakScanner(**kwargs)
+        bleak_kwargs: dict[str, Any] = {"detection_callback": detection_callback}
+        if adapter and sys.platform == "linux":
+            bleak_kwargs["bluez"] = {"adapter": adapter}
+        return bleak.BleakScanner(**bleak_kwargs)
 
     async def _safe_disconnect(self, client: Any, mac: str) -> None:
         if not hasattr(client, "disconnect"):

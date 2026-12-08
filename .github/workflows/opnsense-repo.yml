@@ -35,14 +35,15 @@ jobs:
           echo "version=${PKG_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Build and verify signed os-dieengs FreeBSD pkg repo
-        uses: vmactions/freebsd-vm@v1
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b
         env:
           OPNSENSE_REPO_PRIVATE_KEY: ${{ secrets.OPNSENSE_REPO_PRIVATE_KEY }}
           DIEENGS_PKG_VERSION: ${{ steps.ver.outputs.version }}
+          REQUIRE_SIGNING: "1"
         with:
           release: "14.2"
           usesh: true
-          envs: "OPNSENSE_REPO_PRIVATE_KEY DIEENGS_PKG_VERSION"
+          envs: "OPNSENSE_REPO_PRIVATE_KEY DIEENGS_PKG_VERSION REQUIRE_SIGNING"
           run: |
             sh opnsense/pkg/build-repo.sh
 

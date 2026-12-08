@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dieengs"
-version = "0.1.1"
+version = "0.1.2"
 description = "Lightweight, community-extensible two-way BLE to Wi-Fi/HTTP/MQTT bridge"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "bleak>=0.22.0; sys_platform != 'freebsd'",
-    "aiohomekit>=3.2.0; sys_platform != 'freebsd'",
+    "bleak>=0.22.0; platform_system != 'FreeBSD'",
+    "aiohomekit>=3.2.0; platform_system != 'FreeBSD'",
     "fastapi>=0.115.0",
     "uvicorn>=0.32.0",
     "pydantic>=2.9.0",

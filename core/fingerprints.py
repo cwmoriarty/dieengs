@@ -52,7 +52,7 @@ TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
         driver_id="switchbot_curtain",
         note="Ready for Open, Close, Pause, and Position control.",
         name_prefixes=("WoCurtain",),
-        service_data_prefixes={_u("fd3d"): ("63", "e3", "7b")},
+        service_data_prefixes={_u("fd3d"): ("63", "e3", "7b", "fb")},
     ),
     EcosystemSignature(
         brand="SwitchBot",
@@ -80,7 +80,7 @@ TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
         driver_id="switchbot_plug_mini",
         note="Ready for instant On and Off control over BLE.",
         name_prefixes=("WoPlug",),
-        service_data_prefixes={_u("fd3d"): ("67", "6a", "70")},
+        service_data_prefixes={_u("fd3d"): ("67", "6a", "70", "e7", "ea", "f0")},
     ),
     EcosystemSignature(
         brand="SwitchBot",
@@ -108,7 +108,7 @@ TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
         support="passive",
         note="Broadcast temperature and humidity sensor (read-only advertisements).",
         name_prefixes=("WoSensorTH", "WoIOSensor"),
-        service_data_prefixes={_u("fd3d"): ("54", "69", "77")},
+        service_data_prefixes={_u("fd3d"): ("54", "69", "77", "d4", "e9", "f7")},
     ),
     EcosystemSignature(
         brand="SwitchBot",
@@ -211,8 +211,8 @@ TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
         support="ready",
         driver_id="govee_led_stub",
         note="Ready for On, Off, Brightness, and RGB Color with 20-byte XOR framing.",
-        name_prefixes=("Govee_", "ihoment_", "GBK_", "Minger_"),
-        manufacturer_ids=(34818,),
+        name_prefixes=("Govee_H6", "ihoment_H6", "GBK_H6", "Minger_"),
+        service_uuids=("00010203-0405-0607-0809-0a0b0c0d1910",),
     ),
     EcosystemSignature(
         brand="Zengge / Magic Home",
@@ -290,7 +290,7 @@ TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
         category="actuator",
         support="encrypted",
         note="Tuya BLE protocol (fd50); requires local device key in a Tier 3 plugin.",
-        name_prefixes=("TY", "Fingerbot"),
+        name_prefixes=("TY-", "TY_", "Fingerbot"),
         service_uuids=(_u("fd50"),),
     ),
     EcosystemSignature(
@@ -519,7 +519,7 @@ TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
         category="personal",
         support="personal",
         note="Background phone, laptop, TV, or tracker advertisement.",
-        manufacturer_ids=(76, 6, 117, 224, 89, 301, 158),
+        manufacturer_ids=(76, 6, 117, 224, 301, 158),
         service_uuids=(_u("fe2c"), _u("feed"), _u("fd6f"), _u("fef3")),
     ),
 )
@@ -629,12 +629,23 @@ def fingerprint_device(
     dev: DiscoveredDevice,
     driver_registry: DriverRegistry,
     existing_devices: dict[str, str] | None = None,
+    *,
+    used_names: set[str] | None = None,
 ) -> dict[str, Any]:
     """Identify a discovered BLE peripheral against loaded drivers and Top-50 catalog."""
     mac_to_name = existing_devices or {}
-    used_names = set(mac_to_name.values())
+    taken_names = used_names if used_names is not None else set(mac_to_name.values())
+    if used_names is not None:
+        taken_names.update(mac_to_name.values())
     already_registered = mac_to_name.get(dev.mac.upper())
     sig_quality = signal_quality(dev.rssi)
+
+    def _assign_name(seed: str) -> str:
+        if already_registered:
+            return already_registered
+        chosen = _slugify(seed, taken_names)
+        taken_names.add(chosen)
+        return chosen
 
     best_driver_meta, best_driver_score = _best_driver_match(dev, driver_registry)
     best_sig, best_sig_score = _best_catalog_match(dev)
@@ -664,7 +675,7 @@ def fingerprint_device(
                 "support": "ready",
                 "signal": sig_quality,
                 "suggested_driver": "homekit_ble_lock",
-                "suggested_name": already_registered or _slugify(dev.name or "homekit_lock", used_names),
+                "suggested_name": _assign_name(dev.name or "homekit_lock"),
                 "already_registered": already_registered,
                 "is_background": False,
                 "note": "HomeKit BLE lock detected. Pair with your 8-digit HomeKit setup code.",
@@ -684,7 +695,7 @@ def fingerprint_device(
             "support": "ready",
             "signal": sig_quality,
             "suggested_driver": best_driver_meta.id,
-            "suggested_name": already_registered or _slugify(best_driver_meta.id, used_names),
+            "suggested_name": _assign_name(best_driver_meta.id),
             "already_registered": already_registered,
             "is_background": False,
             "note": curated_note or f"Ready for instant setup ({cmds}).",
@@ -694,7 +705,7 @@ def fingerprint_device(
         loaded_driver = (
             best_sig.driver_id
             if (best_sig.driver_id and driver_registry.has(best_sig.driver_id))
-            else (best_driver_meta.id if best_driver_meta else None)
+            else None
         )
         support = "ready" if loaded_driver else best_sig.support
         slug_seed = loaded_driver or f"{best_sig.brand}_{best_sig.product}"
@@ -705,7 +716,7 @@ def fingerprint_device(
             "support": support,
             "signal": sig_quality,
             "suggested_driver": loaded_driver,
-            "suggested_name": already_registered or _slugify(slug_seed, used_names),
+            "suggested_name": _assign_name(slug_seed),
             "already_registered": already_registered,
             "is_background": support == "personal",
             "note": best_sig.note,
@@ -720,7 +731,7 @@ def fingerprint_device(
         "support": "customizable" if has_identity else "unknown",
         "signal": sig_quality,
         "suggested_driver": None,
-        "suggested_name": already_registered or _slugify(seed, used_names),
+        "suggested_name": _assign_name(seed),
         "already_registered": already_registered,
         "is_background": not has_identity,
         "note": (

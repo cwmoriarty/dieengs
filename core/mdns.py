@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import socket
@@ -108,7 +109,13 @@ class MDNSAdvertiser:
             return
         try:
             if info is not None:
-                await azc.async_unregister_service(info)
-            await azc.async_close()
+                goodbye = await azc.async_unregister_service(info)
+                if goodbye is not None:
+                    await asyncio.wait_for(goodbye, timeout=1.0)
         except Exception as exc:
-            logger.debug("mDNS shutdown cleanup error: %s", exc)
+            logger.debug("mDNS unregister cleanup error: %s", exc)
+        finally:
+            try:
+                await azc.async_close()
+            except Exception as exc:
+                logger.debug("mDNS close cleanup error: %s", exc)

@@ -52,14 +52,21 @@ class HomeKitBleLockPlugin(BaseDriverPlugin):
             },
         )
 
+    def validate_command(
+        self,
+        command: str,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+        if command not in {"lock", "unlock"}:
+            raise UnknownCommandError(f"Driver '{self.driver_id}' has no command '{command}'.")
+        self.check_keys(dict(params or {}), set())
+
     def build_steps(
         self,
         command: str,
         params: dict[str, Any] | None = None,
     ) -> list[GattWriteStep]:
-        if command not in {"lock", "unlock"}:
-            raise UnknownCommandError(f"Driver '{self.driver_id}' has no command '{command}'.")
-        self.check_keys(dict(params or {}), set())
+        self.validate_command(command, params)
         raise DriverError(
             f"Driver '{self.driver_id}' uses encrypted HAP-BLE sessions; call execute() instead of build_steps()."
         )

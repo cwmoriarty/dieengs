@@ -93,7 +93,7 @@ def build_ha_discovery_messages(
                 '{"command":"color","params":{"r":{{ red }},"g":{{ green }},"b":{{ blue }}}}'
             )
         messages.append((f"{ha_prefix}/light/dieengs_{device_name}/config", cfg))
-    elif cmds == {"on", "off"}:
+    elif {"on", "off"} <= cmds:
         cfg = {
             "name": friendly,
             "unique_id": f"dieengs_{device_name}_switch",
@@ -299,9 +299,11 @@ class MQTTBridge:
                                     payload="offline",
                                     qos=1,
                                     retain=True,
+                                    timeout=2.0,
                                 )
                             except Exception:
                                 logger.debug("Could not publish MQTT offline status during shutdown.")
+                        self._connected = False
                         self._client = None
             except asyncio.CancelledError:
                 self._connected = False
@@ -315,17 +317,10 @@ class MQTTBridge:
                 backoff = min(backoff * 2, 30.0)
 
     async def _wait_backoff(self, seconds: float) -> None:
-        stop_task = asyncio.create_task(self._stop_event.wait())
-        sleep_task = asyncio.create_task(asyncio.sleep(seconds))
-        done, pending = await asyncio.wait(
-            {stop_task, sleep_task},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        for task in done:
-            task.result()
+        try:
+            await asyncio.wait_for(self._stop_event.wait(), timeout=seconds)
+        except TimeoutError:
+            pass
 
     async def handle_message(
         self,

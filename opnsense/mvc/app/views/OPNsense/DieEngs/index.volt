@@ -1,7 +1,11 @@
 <script>
 $(document).ready(function() {
     function refreshStatus() {
-        ajaxGet('/api/dieengs/service/status', {}, function(data) {
+        $.ajax({
+            url: '/api/dieengs/service/status',
+            type: 'GET',
+            dataType: 'json'
+        }).done(function(data) {
             var badge = $('#dieengs-status-badge');
             var detail = $('#dieengs-status-detail');
             if (data && data.status === 'running') {
@@ -10,12 +14,21 @@ $(document).ready(function() {
                 badge.removeClass('label-success label-default').addClass('label-danger').text('Stopped');
             }
             detail.text((data && data.detail) ? data.detail : '');
+        }).fail(function(xhr) {
+            $('#dieengs-status-badge').removeClass('label-success label-default').addClass('label-danger').text('Unavailable');
+            $('#dieengs-status-detail').text('Status check failed (HTTP ' + (xhr.status || 'error') + ').');
         });
     }
 
     function runAction(action) {
         $('#dieengs-actions button').prop('disabled', true);
-        ajaxCall('/api/dieengs/service/' + action, {}, function() {
+        $.ajax({
+            url: '/api/dieengs/service/' + action,
+            type: 'POST',
+            dataType: 'json'
+        }).fail(function(xhr) {
+            $('#dieengs-status-detail').text('Action "' + action + '" failed (HTTP ' + (xhr.status || 'error') + ').');
+        }).always(function() {
             setTimeout(function() {
                 refreshStatus();
                 $('#dieengs-actions button').prop('disabled', false);
@@ -51,9 +64,9 @@ $(document).ready(function() {
             <tr>
                 <td><strong>Dashboard URL</strong></td>
                 <td>
-                    {% if dieengs_host != '' %}
-                        <a href="http://{{ dieengs_host|e }}:{{ dieengs_port|e }}/" target="_blank" rel="noopener">
-                            http://{{ dieengs_host|e }}:{{ dieengs_port|e }}/
+                    {% if dieengs_url_host != '' %}
+                        <a href="http://{{ dieengs_url_host|e }}:{{ dieengs_port|e }}/" target="_blank" rel="noopener">
+                            http://{{ dieengs_url_host|e }}:{{ dieengs_port|e }}/
                         </a>
                     {% else %}
                         <code>http://&lt;LAN_IP&gt;:{{ dieengs_port|e }}/</code>
@@ -70,8 +83,8 @@ $(document).ready(function() {
     </table>
 
     <div id="dieengs-actions" style="margin-top: 12px;">
-        {% if dieengs_host != '' %}
-        <a class="btn btn-primary" href="http://{{ dieengs_host|e }}:{{ dieengs_port|e }}/" target="_blank" rel="noopener">
+        {% if dieengs_url_host != '' %}
+        <a class="btn btn-primary" href="http://{{ dieengs_url_host|e }}:{{ dieengs_port|e }}/" target="_blank" rel="noopener">
             <i class="fa fa-external-link"></i> Open DieEngs Dashboard
         </a>
         {% endif %}

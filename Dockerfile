@@ -16,7 +16,7 @@ COPY core ./core
 COPY drivers ./drivers
 COPY mqtt ./mqtt
 COPY ui ./ui
-COPY README.md app.py cli.py config.py devices.yaml devices.example.yaml ./
+COPY app.py cli.py config.py devices.yaml devices.example.yaml ./
 
 RUN pip install --no-cache-dir --no-deps --no-build-isolation . && \
     python cli.py validate-drivers

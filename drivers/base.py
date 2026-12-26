@@ -95,6 +95,7 @@ class BaseDriver(ABC):
     driver_id: str
     tier: Literal["yaml", "plugin"]
     custom: bool = False
+    supports_step_batching: bool = True
 
     @abstractmethod
     def metadata(self) -> DriverMetadata:

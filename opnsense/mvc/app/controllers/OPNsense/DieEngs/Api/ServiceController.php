@@ -57,4 +57,39 @@ class ServiceController extends ApiControllerBase
         }
         return ['status' => 'failed'];
     }
+
+    public function tokenAction()
+    {
+        if ($this->request->isPost()) {
+            $backend = new Backend();
+            $tok = trim((string)$backend->configdRun('dieengs token'));
+            if ($tok !== '') {
+                return ['status' => 'ok', 'token' => $tok];
+            }
+        }
+        return ['status' => 'failed'];
+    }
+
+    public function rotateTokenAction()
+    {
+        if ($this->request->isPost()) {
+            $backend = new Backend();
+            $tok = trim((string)$backend->configdRun('dieengs rotate_token'));
+            if ($tok !== '') {
+                return ['status' => 'ok', 'token' => $tok];
+            }
+        }
+        return ['status' => 'failed'];
+    }
+
+    public function diagnosticsAction()
+    {
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdRun('dieengs diagnostics'));
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded)) {
+            return ['status' => 'ok', 'diagnostics' => $decoded];
+        }
+        return ['status' => 'failed', 'diagnostics' => []];
+    }
 }

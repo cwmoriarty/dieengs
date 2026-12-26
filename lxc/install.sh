@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Installs or updates DieEngs natively inside a Debian/Ubuntu LXC container.
 # Usage:
-#   bash /opt/dieengs/lxc/install.sh [--update] [--repo <git-url>] [--api-key <token>]
+#   bash /opt/dieengs/lxc/install.sh [--update] [--edge] [--ref <tag-or-branch>] [--repo <git-url>] [--api-key <token>]
 
 APP_DIR="/opt/dieengs"
 CONFIG_DIR="/etc/dieengs"
@@ -11,12 +11,22 @@ DEFAULT_REPO_URL="https://github.com/cwmoriarty/dieengs.git"
 REPO_URL=""
 API_KEY="${DIEENGS_API_KEY:-}"
 UPDATE_ONLY=0
+UPDATE_EDGE=0
+TARGET_REF=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --update)
       UPDATE_ONLY=1
       shift
+      ;;
+    --edge)
+      UPDATE_EDGE=1
+      shift
+      ;;
+    --ref)
+      TARGET_REF="$2"
+      shift 2
       ;;
     --repo)
       REPO_URL="$2"
@@ -69,14 +79,28 @@ fi
 if [[ -n "$REPO_URL" ]]; then
   if [[ -d "$APP_DIR/.git" ]]; then
     echo "==> Updating repository in $APP_DIR..."
-    git -C "$APP_DIR" fetch --depth 1 origin main
-    git -C "$APP_DIR" reset --hard origin/main
+    git -C "$APP_DIR" fetch --tags --depth 1 origin main
   else
     echo "==> Cloning $REPO_URL into $APP_DIR..."
     TMP_CLONE="$(mktemp -d)"
     git clone --depth 1 "$REPO_URL" "$TMP_CLONE"
     rm -rf "$APP_DIR"
     mv "$TMP_CLONE" "$APP_DIR"
+    git -C "$APP_DIR" fetch --tags --depth 1 origin || true
+  fi
+  if [[ -n "$TARGET_REF" ]]; then
+    git -C "$APP_DIR" fetch --depth 1 origin "$TARGET_REF" || true
+    git -C "$APP_DIR" checkout --force FETCH_HEAD 2>/dev/null || git -C "$APP_DIR" checkout --force "$TARGET_REF"
+  elif [[ "$UPDATE_EDGE" -eq 1 ]]; then
+    git -C "$APP_DIR" checkout --force origin/main
+  else
+    LATEST_TAG="$(git -C "$APP_DIR" tag -l 'v*' --sort=-v:refname | head -n1 || true)"
+    if [[ -n "$LATEST_TAG" ]]; then
+      echo "==> Checking out latest release tag ${LATEST_TAG}..."
+      git -C "$APP_DIR" checkout --force "$LATEST_TAG"
+    else
+      git -C "$APP_DIR" checkout --force origin/main
+    fi
   fi
 elif [[ ! -f "$APP_DIR/pyproject.toml" ]]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

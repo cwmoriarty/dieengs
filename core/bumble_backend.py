@@ -208,8 +208,35 @@ def inspect_freebsd_usb_environment(
         except (OSError, subprocess.SubprocessError):
             pass
 
+    ng_ubt_loaded = False
+    warnings: list[str] = []
+    kldstat_bin = shutil.which("kldstat")
+    if kldstat_bin:
+        try:
+            kld_proc = subprocess.run(  # nosec B603
+                [kldstat_bin, "-q", "-m", "ng_ubt"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            if kld_proc.returncode == 0:
+                ng_ubt_loaded = True
+                warnings.append(
+                    "FreeBSD kernel module ng_ubt is loaded and may claim the USB Bluetooth dongle. "
+                    "Run 'kldunload ng_ubt' so Bumble can access the adapter via libusb."
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
     transport_spec = adapter or "usb:0"
     adapter_present = bumble_installed and usb1_installed and (libusb_present or bool(usb_nodes))
+    if not bumble_installed:
+        warnings.append("Python package 'bumble' is not installed in the DieEngs venv.")
+    if not usb1_installed:
+        warnings.append("Python package 'libusb1' is not installed in the DieEngs venv.")
+    if not libusb_present:
+        warnings.append("FreeBSD libusb shared library was not found under /usr/lib.")
     return {
         "platform": "freebsd",
         "backend": "bumble",
@@ -223,6 +250,8 @@ def inspect_freebsd_usb_environment(
         "bumble_installed": bumble_installed,
         "usb1_installed": usb1_installed,
         "libusb_present": libusb_present,
+        "ng_ubt_loaded": ng_ubt_loaded,
+        "warnings": warnings,
         "transport": transport_spec,
     }
 

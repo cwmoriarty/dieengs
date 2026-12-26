@@ -1,5 +1,8 @@
 <script>
 $(document).ready(function() {
+    var cachedToken = '';
+    var dashboardBaseUrl = {% if dieengs_url_host != '' %}'http://{{ dieengs_url_host|e }}:{{ dieengs_port|e }}/'{% else %}''{% endif %};
+
     function refreshStatus() {
         $.ajax({
             url: '/api/dieengs/service/status',
@@ -20,6 +23,51 @@ $(document).ready(function() {
         });
     }
 
+    function refreshDiagnostics() {
+        $.ajax({
+            url: '/api/dieengs/service/diagnostics',
+            type: 'GET',
+            dataType: 'json'
+        }).done(function(data) {
+            var el = $('#dieengs-usb-diag');
+            if (!data || data.status !== 'ok' || !data.diagnostics) {
+                el.text('Diagnostics unavailable');
+                return;
+            }
+            var diag = data.diagnostics;
+            var devs = diag.usb_bt_devices || [];
+            var warns = diag.warnings || [];
+            if (warns.length > 0) {
+                el.html('<span class="label label-warning">Check</span> ' + $('<div>').text(warns.join(' ')).html());
+            } else if (devs.length > 0) {
+                el.html('<span class="label label-success">Ready</span> ' + $('<div>').text(devs.join(' | ')).html());
+            } else {
+                el.text('Adapter ' + (diag.adapter || 'usb:0'));
+            }
+        });
+    }
+
+    function fetchToken(cb) {
+        if (cachedToken) {
+            cb(cachedToken);
+            return;
+        }
+        $.ajax({
+            url: '/api/dieengs/service/token',
+            type: 'POST',
+            dataType: 'json'
+        }).done(function(res) {
+            if (res && res.status === 'ok' && res.token) {
+                cachedToken = res.token;
+                cb(cachedToken);
+            } else {
+                $('#dieengs-token-msg').text('Could not read API key from dieengs.env.');
+            }
+        }).fail(function(xhr) {
+            $('#dieengs-token-msg').text('Token lookup failed (HTTP ' + (xhr.status || 'error') + ').');
+        });
+    }
+
     function runAction(action) {
         $('#dieengs-actions button').prop('disabled', true);
         $.ajax({
@@ -35,6 +83,52 @@ $(document).ready(function() {
             }, 600);
         });
     }
+
+    $('#btn-dieengs-open-auth').click(function() {
+        if (!dashboardBaseUrl) return;
+        fetchToken(function(tok) {
+            window.open(dashboardBaseUrl + '#token=' + encodeURIComponent(tok), '_blank', 'noopener');
+        });
+    });
+
+    $('#btn-dieengs-copy-token').click(function() {
+        fetchToken(function(tok) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(tok).then(function() {
+                    $('#dieengs-token-msg').text('API key copied.');
+                }).catch(function() {
+                    $('#dieengs-token-preview').val(tok).show();
+                    $('#dieengs-token-msg').text('Select and copy the key.');
+                });
+            } else {
+                $('#dieengs-token-preview').val(tok).show();
+                $('#dieengs-token-msg').text('Select and copy the key.');
+            }
+        });
+    });
+
+    $('#btn-dieengs-rotate-token').click(function() {
+        if (!window.confirm('Rotate DIEENGS_API_KEY? Active browser sessions and Apple Shortcuts using the old key will need the new key.')) {
+            return;
+        }
+        $('#dieengs-token-msg').text('Rotating API key...');
+        $.ajax({
+            url: '/api/dieengs/service/rotateToken',
+            type: 'POST',
+            dataType: 'json'
+        }).done(function(res) {
+            if (res && res.status === 'ok' && res.token) {
+                cachedToken = res.token;
+                $('#dieengs-token-preview').val(res.token).show();
+                $('#dieengs-token-msg').text('API key rotated and service reloaded.');
+                refreshStatus();
+            } else {
+                $('#dieengs-token-msg').text('Key rotation failed.');
+            }
+        }).fail(function(xhr) {
+            $('#dieengs-token-msg').text('Key rotation failed (HTTP ' + (xhr.status || 'error') + ').');
+        });
+    });
 
     $('#btn-dieengs-start').click(function() { runAction('start'); });
     $('#btn-dieengs-stop').click(function() { runAction('stop'); });
@@ -82,28 +176,32 @@ $(document).ready(function() {
     });
 
     refreshStatus();
+    refreshDiagnostics();
 });
 </script>
 
 <div class="content-box" style="padding: 16px; margin-bottom: 16px;">
     <h2>DieEngs BLE Bridge</h2>
-    <p>Two-way Bluetooth LE to HTTP and MQTT bridge running natively on OPNsense via Bumble and libusb.</p>
+    <p>Local two-way Bluetooth LE to HTTP and MQTT bridge over FreeBSD libusb.</p>
 
-    <table class="table table-striped table-condensed" style="max-width: 680px;">
+    <table class="table table-striped table-condensed" style="max-width: 740px;">
         <tbody>
             <tr>
-                <td style="width: 180px;"><strong>Service Status</strong></td>
+                <td style="width: 180px;"><strong>Status</strong></td>
                 <td>
                     <span id="dieengs-status-badge" class="label label-default">Checking...</span>
                     <span id="dieengs-status-detail" style="margin-left: 8px; color: #666;"></span>
                 </td>
             </tr>
             <tr>
-                <td><strong>BLE Transport</strong></td>
-                <td><code>{{ dieengs_adapter|e }}</code> (Bumble over FreeBSD libusb)</td>
+                <td><strong>USB Adapter</strong></td>
+                <td>
+                    <code>{{ dieengs_adapter|e }}</code>
+                    <span id="dieengs-usb-diag" style="margin-left: 8px; color: #666;">Checking...</span>
+                </td>
             </tr>
             <tr>
-                <td><strong>Dashboard URL</strong></td>
+                <td><strong>Dashboard</strong></td>
                 <td>
                     {% if dieengs_url_host != '' %}
                         <a href="http://{{ dieengs_url_host|e }}:{{ dieengs_port|e }}/" target="_blank" rel="noopener">
@@ -115,9 +213,22 @@ $(document).ready(function() {
                 </td>
             </tr>
             <tr>
+                <td><strong>API Key</strong></td>
+                <td>
+                    <button id="btn-dieengs-copy-token" type="button" class="btn btn-xs btn-default">
+                        <i class="fa fa-copy"></i> Copy Key
+                    </button>
+                    <button id="btn-dieengs-rotate-token" type="button" class="btn btn-xs btn-default" style="margin-left: 4px;">
+                        <i class="fa fa-key"></i> Rotate Key
+                    </button>
+                    <input id="dieengs-token-preview" type="text" readonly class="form-control input-sm" style="display:none; max-width: 360px; margin-top: 6px; font-family: monospace;">
+                    <span id="dieengs-token-msg" style="margin-left: 8px; color: #666;"></span>
+                </td>
+            </tr>
+            <tr>
                 <td><strong>Config &amp; Logs</strong></td>
                 <td>
-                    <code>/usr/local/etc/dieengs/dieengs.env</code> · <code>/var/log/dieengs.log</code>
+                    <code>/usr/local/etc/dieengs/dieengs.env</code> · <code>/var/log/dieengs.log</code> (rotated via newsyslog)
                 </td>
             </tr>
         </tbody>
@@ -125,9 +236,9 @@ $(document).ready(function() {
 
     <div id="dieengs-actions" style="margin-top: 12px;">
         {% if dieengs_url_host != '' %}
-        <a class="btn btn-primary" href="http://{{ dieengs_url_host|e }}:{{ dieengs_port|e }}/" target="_blank" rel="noopener">
-            <i class="fa fa-external-link"></i> Open DieEngs Dashboard
-        </a>
+        <button id="btn-dieengs-open-auth" type="button" class="btn btn-primary">
+            <i class="fa fa-external-link"></i> Open Dashboard (Signed In)
+        </button>
         {% endif %}
         <button id="btn-dieengs-start" type="button" class="btn btn-default">
             <i class="fa fa-play"></i> Start
@@ -142,8 +253,8 @@ $(document).ready(function() {
 </div>
 
 <div class="content-box" style="padding: 16px;">
-    <h3>Bridge Settings</h3>
-    <p>Settings are stored in OPNsense <code>config.xml</code> (included in OPNsense backups). Your <code>DIEENGS_API_KEY</code> stays in <code>/usr/local/etc/dieengs/dieengs.env</code> and is preserved on apply.</p>
+    <h3>Settings</h3>
+    <p>Saved in OPNsense <code>config.xml</code> (included in OPNsense backups). <code>DIEENGS_API_KEY</code> stays in <code>dieengs.env</code>.</p>
     {{ partial("layout_partials/base_form", ['fields': generalForm, 'id': 'frm_dieengs_general']) }}
     <div style="margin-top: 12px;">
         <button id="btn-dieengs-save" type="button" class="btn btn-primary">

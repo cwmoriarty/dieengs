@@ -1,5 +1,10 @@
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.title="DieEngs BLE Bridge" \
+      org.opencontainers.image.description="Two-way Bluetooth LE to HTTP and MQTT bridge" \
+      org.opencontainers.image.source="https://github.com/cwmoriarty/dieengs" \
+      org.opencontainers.image.licenses="MIT"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -16,7 +21,7 @@ COPY core ./core
 COPY drivers ./drivers
 COPY mqtt ./mqtt
 COPY ui ./ui
-COPY app.py cli.py config.py devices.yaml devices.example.yaml ./
+COPY LICENSE THIRD_PARTY_LICENSES.md app.py cli.py config.py devices.yaml devices.example.yaml ./
 
 RUN pip install --no-cache-dir --no-deps --no-build-isolation . && \
     python cli.py validate-drivers

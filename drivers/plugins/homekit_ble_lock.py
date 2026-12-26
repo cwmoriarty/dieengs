@@ -24,6 +24,7 @@ class HomeKitBleLockPlugin(BaseDriverPlugin):
     """
 
     driver_id = "homekit_ble_lock"
+    supports_step_batching = False
     name = "HomeKit BLE Smart Lock (Schlage Sense / Level)"
     vendor = "HomeKit BLE"
     model = "Schlage Sense BE479 / HAP-BLE Lock"

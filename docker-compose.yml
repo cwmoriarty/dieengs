@@ -1,6 +1,8 @@
 services:
   dieengs:
-    build: .
+    image: ghcr.io/cwmoriarty/dieengs:latest
+    # Uncomment to build locally instead of pulling from GHCR:
+    # build: .
     container_name: dieengs
     restart: unless-stopped
     network_mode: host
@@ -14,8 +16,12 @@ services:
       DIEENGS_PORT: "8000"
       DIEENGS_DEVICES_FILE: "/data/devices.yaml"
       DIEENGS_EXTRA_DRIVERS_DIR: "/data/custom_drivers"
-      # Set a strong random token for HTTP Bearer auth:
+      # Auto-generates and persists a random 0600 key at /data/.api_key when DIEENGS_API_KEY is unset:
+      DIEENGS_AUTO_AUTH: "1"
+      # Or set an explicit Bearer token:
       # DIEENGS_API_KEY: "change-me-to-a-long-random-token"
+      # Keep recently used BLE links warm for instant follow-up commands (0 disables):
+      DIEENGS_BLE_KEEPALIVE_SECONDS: "30"
       # Optional MQTT bridge:
       # DIEENGS_MQTT_HOST: "192.168.1.10"
       # DIEENGS_MQTT_PORT: "1883"

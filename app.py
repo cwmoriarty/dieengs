@@ -6,8 +6,9 @@ from functools import lru_cache
 from typing import Any, AsyncIterator
 
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 
-from api.routes import router
+from api.routes import EventBroadcaster, FailedAuthLimiter, router
 from config import Settings
 from core.automation import ScheduleRunner
 from core.ble_manager import BLEManager
@@ -22,6 +23,8 @@ from core.registry import DeviceRegistry
 from drivers.loader import load_driver_registry
 from mqtt.bridge import MQTTBridge
 
+logger = logging.getLogger(__name__)
+
 
 def create_app(
     settings: Settings | None = None,
@@ -34,6 +37,11 @@ def create_app(
         level=getattr(logging, cfg.log_level, logging.INFO),
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
+    if cfg.auto_generated_api_key_path is not None:
+        logger.info(
+            "DIEENGS_AUTO_AUTH enabled: persisted API key at %s (0600).",
+            cfg.auto_generated_api_key_path,
+        )
 
     custom_drivers_dir = cfg.resolved_extra_drivers_dir
     driver_registry = load_driver_registry(
@@ -50,6 +58,8 @@ def create_app(
         scan_timeout=cfg.ble_scan_timeout,
         retries=cfg.ble_retries,
         retry_backoff=cfg.ble_retry_backoff,
+        keepalive_seconds=cfg.ble_keepalive_seconds,
+        max_warm_connections=cfg.ble_max_warm_connections,
     )
     mqtt_bridge = (
         MQTTBridge(cfg, ble, device_registry)
@@ -64,6 +74,8 @@ def create_app(
     )
     homekit_ble = HomeKitBLEBridge(HomeKitPairingStore(cfg.resolved_homekit_pairings_file))
     set_homekit_bridge(homekit_ble)
+    event_bus = EventBroadcaster()
+    auth_limiter = FailedAuthLimiter()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -76,6 +88,7 @@ def create_app(
         try:
             yield
         finally:
+            event_bus.close_all()
             if mqtt_bridge is not None:
                 await mqtt_bridge.stop()
             if mdns is not None:
@@ -86,10 +99,11 @@ def create_app(
 
     fastapi_app = FastAPI(
         title="DieEngs BLE Bridge",
-        version="0.1.4",
+        version="0.1.5",
         description="Two-way BLE to HTTP and MQTT bridge",
         lifespan=lifespan,
     )
+    fastapi_app.add_middleware(GZipMiddleware, minimum_size=500)
     fastapi_app.state.settings = cfg
     fastapi_app.state.custom_drivers_dir = custom_drivers_dir
     fastapi_app.state.ble_manager = ble
@@ -99,6 +113,8 @@ def create_app(
     fastapi_app.state.scheduler = scheduler
     fastapi_app.state.mdns = mdns
     fastapi_app.state.homekit_ble = homekit_ble
+    fastapi_app.state.event_bus = event_bus
+    fastapi_app.state.auth_limiter = auth_limiter
     fastapi_app.include_router(router)
     return fastapi_app
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import os
+import secrets
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,6 +94,9 @@ class Settings:
     ble_scan_timeout: float = 5.0
     ble_retries: int = 2
     ble_retry_backoff: float = 0.5
+    ble_keepalive_seconds: float = 30.0
+    ble_max_warm_connections: int = 4
+    auto_generated_api_key_path: Path | None = None
     mqtt_enabled: bool = False
     mqtt_host: str | None = None
     mqtt_port: int = 1883
@@ -126,7 +130,37 @@ class Settings:
             mqtt_enabled = bool(mqtt_host)
 
         extra_dir_raw = os.getenv("DIEENGS_EXTRA_DRIVERS_DIR")
-        api_key = os.getenv("DIEENGS_API_KEY")
+        devices_file = Path(os.getenv("DIEENGS_DEVICES_FILE", str(_BASE_DIR / "devices.yaml")))
+        api_key_raw = os.getenv("DIEENGS_API_KEY")
+        api_key = api_key_raw.strip() if api_key_raw and api_key_raw.strip() else None
+        auto_key_path: Path | None = None
+        if (
+            api_key is None
+            and _env_bool("DIEENGS_AUTO_AUTH", False)
+            and not _env_bool("DIEENGS_DISABLE_AUTH", False)
+        ):
+            key_file = devices_file.parent / ".api_key"
+            try:
+                key_file.parent.mkdir(parents=True, exist_ok=True)
+                if key_file.is_file():
+                    existing_key = key_file.read_text(encoding="utf-8").strip()
+                    if existing_key:
+                        api_key = existing_key
+                        auto_key_path = key_file
+                if api_key is None:
+                    api_key = secrets.token_urlsafe(36)
+                    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                        handle.write(f"{api_key}\n")
+                    try:
+                        os.chmod(key_file, 0o600)
+                    except OSError:
+                        pass
+                    auto_key_path = key_file
+            except OSError:
+                # Fallback to ephemeral runtime key if data volume is read-only
+                api_key = secrets.token_urlsafe(36)
+
         adapter = os.getenv("DIEENGS_BLE_ADAPTER")
         ble_backend = (os.getenv("DIEENGS_BLE_BACKEND") or "auto").strip().lower() or "auto"
         if ble_backend not in {"auto", "bleak", "bumble"}:
@@ -135,8 +169,8 @@ class Settings:
         return cls(
             host=os.getenv("DIEENGS_HOST", "127.0.0.1"),
             port=_env_int("DIEENGS_PORT", 8000, min_val=1, max_val=65535),
-            api_key=api_key.strip() if api_key and api_key.strip() else None,
-            devices_file=Path(os.getenv("DIEENGS_DEVICES_FILE", str(_BASE_DIR / "devices.yaml"))),
+            api_key=api_key,
+            devices_file=devices_file,
             yaml_drivers_dir=Path(
                 os.getenv("DIEENGS_YAML_DRIVERS_DIR", str(_BASE_DIR / "drivers" / "yaml"))
             ),
@@ -151,6 +185,13 @@ class Settings:
             ble_scan_timeout=_env_float("DIEENGS_BLE_SCAN_TIMEOUT", 5.0, min_val=0.2, max_val=30.0),
             ble_retries=_env_int("DIEENGS_BLE_RETRIES", 2, min_val=0, max_val=5),
             ble_retry_backoff=_env_float("DIEENGS_BLE_RETRY_BACKOFF", 0.5, min_val=0.0, max_val=10.0),
+            ble_keepalive_seconds=_env_float(
+                "DIEENGS_BLE_KEEPALIVE_SECONDS", 30.0, min_val=0.0, max_val=300.0
+            ),
+            ble_max_warm_connections=_env_int(
+                "DIEENGS_BLE_MAX_WARM_CONNECTIONS", 4, min_val=1, max_val=16
+            ),
+            auto_generated_api_key_path=auto_key_path,
             mqtt_enabled=mqtt_enabled,
             mqtt_host=mqtt_host,
             mqtt_port=_env_int("DIEENGS_MQTT_PORT", 1883, min_val=1, max_val=65535),

@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
+import platform
 import secrets
 import time
+from collections import OrderedDict, deque
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
@@ -76,26 +81,195 @@ _PWA_ICON_SVG = (
 )
 
 
+_SESSION_COOKIE_NAME = "dieengs_session"
+_SESSION_SHORT_TTL_S = 12 * 3600
+_SESSION_REMEMBER_TTL_S = 30 * 86400
+_AUTH_FAIL_LIMIT = 20
+_AUTH_FAIL_WINDOW_S = 60.0
+_AUTH_LIMITER_MAX_IPS = 2048
+_MAX_SSE_SUBSCRIBERS = 32
+
+
+class FailedAuthLimiter:
+    """Memory-bounded per-IP sliding-window limiter for failed auth and webhook guesses."""
+
+    def __init__(
+        self,
+        *,
+        limit: int = _AUTH_FAIL_LIMIT,
+        window_s: float = _AUTH_FAIL_WINDOW_S,
+        max_ips: int = _AUTH_LIMITER_MAX_IPS,
+    ) -> None:
+        self.limit = max(1, int(limit))
+        self.window_s = max(1.0, float(window_s))
+        self.max_ips = max(16, int(max_ips))
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()
+
+    def _prune(self, ip: str, now: float) -> deque[float] | None:
+        bucket = self._hits.get(ip)
+        if bucket is None:
+            return None
+        cutoff = now - self.window_s
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if not bucket:
+            self._hits.pop(ip, None)
+            return None
+        return bucket
+
+    def is_blocked(self, ip: str) -> bool:
+        bucket = self._prune(ip, time.monotonic())
+        return bucket is not None and len(bucket) >= self.limit
+
+    def record_failure(self, ip: str) -> None:
+        now = time.monotonic()
+        bucket = self._prune(ip, now)
+        if bucket is None:
+            bucket = deque()
+            self._hits[ip] = bucket
+            while len(self._hits) > self.max_ips:
+                self._hits.popitem(last=False)
+        else:
+            self._hits.move_to_end(ip)
+        bucket.append(now)
+
+
+class EventBroadcaster:
+    """Lightweight in-memory SSE event fan-out for live UI telemetry."""
+
+    def __init__(self, *, max_subscribers: int = _MAX_SSE_SUBSCRIBERS) -> None:
+        self.max_subscribers = max(1, int(max_subscribers))
+        self._subscribers: set[asyncio.Queue[tuple[str, dict[str, Any]] | None]] = set()
+
+    def subscribe(self) -> asyncio.Queue[tuple[str, dict[str, Any]] | None]:
+        if len(self._subscribers) >= self.max_subscribers:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Too many live event streams open.",
+            )
+        q: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue(maxsize=64)
+        self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue[tuple[str, dict[str, Any]] | None]) -> None:
+        self._subscribers.discard(q)
+
+    def publish(self, event: str, data: dict[str, Any]) -> None:
+        for q in list(self._subscribers):
+            if q.full():
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                q.put_nowait((event, data))
+            except asyncio.QueueFull:
+                pass
+
+    def close_all(self) -> None:
+        for q in list(self._subscribers):
+            try:
+                q.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+        self._subscribers.clear()
+
+
+def _client_ip(request: Request) -> str:
+    if request.client and request.client.host:
+        return str(request.client.host)
+    return "unknown"
+
+
+def _is_https_request(request: Request) -> bool:
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+    if forwarded == "https":
+        return True
+    return request.url.scheme == "https"
+
+
+def _mint_session_cookie(api_key: str, *, ttl_s: int) -> str:
+    exp = int(time.time()) + ttl_s
+    payload = f"v1.{exp}"
+    sig = hmac.new(api_key.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def _verify_session_cookie(cookie_val: str | None, api_key: str) -> bool:
+    if not cookie_val:
+        return False
+    parts = cookie_val.split(".")
+    if len(parts) != 3 or parts[0] != "v1":
+        return False
+    try:
+        exp = int(parts[1])
+    except ValueError:
+        return False
+    if exp < int(time.time()):
+        return False
+    payload = f"v1.{exp}"
+    expected_sig = hmac.new(
+        api_key.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return secrets.compare_digest(parts[2], expected_sig)
+
+
+def _get_limiter(request: Request) -> FailedAuthLimiter:
+    limiter: FailedAuthLimiter | None = getattr(request.app.state, "auth_limiter", None)
+    if limiter is None:
+        limiter = FailedAuthLimiter()
+        request.app.state.auth_limiter = limiter
+    return limiter
+
+
+def _publish_event(request: Request, event: str, data: dict[str, Any]) -> None:
+    bus: EventBroadcaster | None = getattr(request.app.state, "event_bus", None)
+    if bus is not None:
+        bus.publish(event, data)
+
+
 async def require_api_key(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> None:
-    """Check Bearer token when DIEENGS_API_KEY is set."""
+    """Check Bearer token or HttpOnly session cookie when DIEENGS_API_KEY is set."""
     expected_key: str | None = getattr(request.app.state.settings, "api_key", None)
     if not expected_key:
         return
-    if credentials is None or credentials.scheme.lower() != "bearer":
+    limiter = _get_limiter(request)
+    ip = _client_ip(request)
+    if limiter.is_blocked(ip):
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Bearer token.",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed authentication attempts. Wait 60 seconds and try again.",
+            headers={"Retry-After": str(int(limiter.window_s))},
         )
-    if not secrets.compare_digest(credentials.credentials, expected_key):
+    if credentials is not None:
+        if credentials.scheme.lower() == "bearer" and secrets.compare_digest(
+            credentials.credentials, expected_key
+        ):
+            return
+        limiter.record_failure(ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid Bearer token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    cookie_val = request.cookies.get(_SESSION_COOKIE_NAME)
+    if cookie_val:
+        if _verify_session_cookie(cookie_val, expected_key):
+            return
+        limiter.record_failure(ip)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired or invalid. Sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Missing Bearer token.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 async def verify_same_origin(request: Request) -> None:
@@ -183,6 +357,13 @@ class HomeKitPairRequest(BaseModel):
     timeout: float = Field(default=15.0, ge=2.0, le=30.0)
 
 
+class LoginRequest(BaseModel):
+    """Exchange DIEENGS_API_KEY for an HttpOnly SameSite=Strict session cookie."""
+
+    token: str = Field(..., min_length=1, max_length=256)
+    remember: bool = False
+
+
 class CommandResponse(BaseModel):
     status: str = "ok"
     mac: str
@@ -194,6 +375,7 @@ class CommandResponse(BaseModel):
     steps_executed: int
     attempts: int
     duration_ms: float
+    warm_hit: bool = False
 
 
 async def _parse_optional_params(request: Request) -> dict[str, Any] | None:
@@ -255,24 +437,92 @@ def _pick_default_test_command(commands: dict[str, Any]) -> str:
     return next(iter(commands.keys()))
 
 
-_UI_CACHE: tuple[int, str] | None = None
+_UI_CACHE: tuple[int, str, str] | None = None
 
 
-def _load_ui_html() -> str:
+def _load_ui_html() -> tuple[str, str]:
     global _UI_CACHE
     if not _UI_HTML_PATH.is_file():
         raise HTTPException(status_code=404, detail="Onboarding UI file not found.")
     mtime_ns = _UI_HTML_PATH.stat().st_mtime_ns
     if _UI_CACHE is not None and _UI_CACHE[0] == mtime_ns:
-        return _UI_CACHE[1]
+        return _UI_CACHE[1], _UI_CACHE[2]
     text = _UI_HTML_PATH.read_text(encoding="utf-8")
-    _UI_CACHE = (mtime_ns, text)
-    return text
+    etag = f'W/"{hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]}"'
+    _UI_CACHE = (mtime_ns, text, etag)
+    return text, etag
 
 
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
-async def onboarding_ui() -> HTMLResponse:
-    return HTMLResponse(_load_ui_html(), headers=_UI_SECURITY_HEADERS)
+async def onboarding_ui(request: Request) -> Response:
+    html_text, etag = _load_ui_html()
+    headers = {**_UI_SECURITY_HEADERS, "ETag": etag, "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return HTMLResponse(html_text, headers=headers)
+
+
+@router.get("/auth/status")
+async def auth_status(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+) -> dict[str, Any]:
+    expected_key: str | None = getattr(request.app.state.settings, "api_key", None)
+    if not expected_key:
+        return {"auth_required": False, "authenticated": True}
+    authenticated = False
+    if (
+        credentials is not None
+        and credentials.scheme.lower() == "bearer"
+        and secrets.compare_digest(credentials.credentials, expected_key)
+    ):
+        authenticated = True
+    elif _verify_session_cookie(request.cookies.get(_SESSION_COOKIE_NAME), expected_key):
+        authenticated = True
+    return {"auth_required": True, "authenticated": authenticated}
+
+
+@router.post("/auth/login", dependencies=[Depends(verify_same_origin)])
+async def auth_login(body: LoginRequest, request: Request) -> JSONResponse:
+    expected_key: str | None = getattr(request.app.state.settings, "api_key", None)
+    if not expected_key:
+        return JSONResponse({"status": "ok", "auth_required": False, "authenticated": True})
+    limiter = _get_limiter(request)
+    ip = _client_ip(request)
+    if limiter.is_blocked(ip):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Wait 60 seconds and try again.",
+            headers={"Retry-After": str(int(limiter.window_s))},
+        )
+    if not secrets.compare_digest(body.token.strip(), expected_key):
+        limiter.record_failure(ip)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key.",
+        )
+    ttl_s = _SESSION_REMEMBER_TTL_S if body.remember else _SESSION_SHORT_TTL_S
+    cookie_val = _mint_session_cookie(expected_key, ttl_s=ttl_s)
+    resp = JSONResponse(
+        {"status": "ok", "auth_required": True, "authenticated": True, "remember": body.remember}
+    )
+    resp.set_cookie(
+        key=_SESSION_COOKIE_NAME,
+        value=cookie_val,
+        max_age=_SESSION_REMEMBER_TTL_S if body.remember else None,
+        httponly=True,
+        samesite="strict",
+        secure=_is_https_request(request),
+        path="/",
+    )
+    return resp
+
+
+@router.post("/auth/logout", dependencies=[Depends(verify_same_origin)])
+async def auth_logout() -> JSONResponse:
+    resp = JSONResponse({"status": "ok"})
+    resp.delete_cookie(key=_SESSION_COOKIE_NAME, path="/", samesite="strict")
+    return resp
 
 
 @router.get("/manifest.webmanifest", include_in_schema=False)
@@ -318,21 +568,27 @@ async def _get_cached_ble_env() -> dict[str, Any]:
     return env_info
 
 
-@router.get("/health")
-async def health(request: Request) -> dict[str, Any]:
+async def _build_health_payload(request: Request) -> dict[str, Any]:
     ble_manager = request.app.state.ble_manager
     mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
     mdns = getattr(request.app.state, "mdns", None)
     settings = request.app.state.settings
     env_info = await _get_cached_ble_env()
     ready = bool(env_info["dbus_ready"] and env_info.get("adapter_present", True))
+    ble_stats = ble_manager.stats() if hasattr(ble_manager, "stats") else {}
     return {
         "status": "ok" if ready else "degraded",
+        "version": getattr(request.app, "version", "0.1.5"),
+        "platform": env_info.get("platform"),
+        "backend": env_info.get("backend"),
         "dbus_ready": env_info["dbus_ready"],
         "adapter_present": env_info.get("adapter_present", True),
+        "ng_ubt_loaded": bool(env_info.get("ng_ubt_loaded", False)),
+        "warnings": list(env_info.get("warnings") or []),
         "auth_required": bool(getattr(settings, "api_key", None)),
         "queue_depth": ble_manager.queue_depth,
         "scanning": ble_manager.is_scanning,
+        "ble_stats": ble_stats,
         "mdns_url": mdns.local_url if (mdns is not None and mdns.active) else None,
         "mqtt_enabled": mqtt_bridge is not None,
         "mqtt_connected": bool(mqtt_bridge.connected) if mqtt_bridge is not None else False,
@@ -341,6 +597,135 @@ async def health(request: Request) -> dict[str, Any]:
         "devices_loaded": len(request.app.state.device_registry),
         "catalog_signatures": len(TOP_BLE_SIGNATURES),
     }
+
+
+@router.get("/health")
+async def health(request: Request) -> dict[str, Any]:
+    return await _build_health_payload(request)
+
+
+def _enrich_scan_devices(request: Request, raw_devices: list[Any]) -> list[dict[str, Any]]:
+    driver_registry = request.app.state.driver_registry
+    existing_map = request.app.state.device_registry.mac_to_name_map()
+    used_names = set(existing_map.values())
+    enriched: list[dict[str, Any]] = []
+    for dev in raw_devices:
+        readings = decode_passive_readings(dev)
+        enriched.append(
+            {
+                "mac": dev.mac,
+                "name": dev.name,
+                "rssi": dev.rssi,
+                "service_uuids": dev.service_uuids,
+                "manufacturer_ids": dev.manufacturer_ids,
+                "service_data": dev.service_data,
+                "readings": readings,
+                "fingerprint": fingerprint_device(
+                    dev, driver_registry, existing_map, used_names=used_names
+                ),
+            }
+        )
+    return sort_scanned_devices(enriched)
+
+
+@router.get("/bootstrap", dependencies=[Depends(require_api_key)])
+async def bootstrap_state(request: Request) -> dict[str, Any]:
+    """Return complete UI initial state in one round trip."""
+    health_data = await _build_health_payload(request)
+    drivers = request.app.state.driver_registry.list_metadata()
+    devices = request.app.state.device_registry.list_devices()
+    hooks = request.app.state.device_registry.list_webhooks()
+    scenes = request.app.state.device_registry.list_scenes()
+    schedules = request.app.state.device_registry.list_schedules()
+    pairings = await asyncio.to_thread(request.app.state.homekit_ble.store.list_pairings)
+
+    cached_scan: dict[str, Any] | None = None
+    ble_manager = request.app.state.ble_manager
+    if hasattr(ble_manager, "get_cached_scan"):
+        cached = ble_manager.get_cached_scan()
+        if cached is not None:
+            scan_res, age_s = cached
+            sorted_devices = _enrich_scan_devices(request, scan_res.devices)
+            cached_scan = {
+                "count": len(sorted_devices),
+                "duration_ms": scan_res.duration_ms,
+                "age_s": age_s,
+                "cached": True,
+                "devices": sorted_devices,
+            }
+
+    return {
+        "health": health_data,
+        "drivers": [d.model_dump() for d in drivers],
+        "devices": {name: entry.model_dump() for name, entry in devices.items()},
+        "webhooks": {
+            tok: {"path": f"/hooks/{tok}", **entry.model_dump()} for tok, entry in hooks.items()
+        },
+        "scenes": {k: v.model_dump() for k, v in scenes.items()},
+        "schedules": {k: v.model_dump() for k, v in schedules.items()},
+        "homekit_pairings": pairings,
+        "cached_scan": cached_scan,
+    }
+
+
+@router.get("/diagnostics", dependencies=[Depends(require_api_key)])
+async def diagnostics(request: Request) -> dict[str, Any]:
+    """Return live adapter, pool, and redacted troubleshooting diagnostics."""
+    env_info = await _get_cached_ble_env()
+    health_data = await _build_health_payload(request)
+    settings = request.app.state.settings
+    report = {
+        "version": health_data["version"],
+        "python": platform.python_version(),
+        "os": platform.platform(),
+        "status": health_data["status"],
+        "ble_environment": env_info,
+        "ble_stats": health_data["ble_stats"],
+        "auth_required": health_data["auth_required"],
+        "mqtt_enabled": health_data["mqtt_enabled"],
+        "mqtt_connected": health_data["mqtt_connected"],
+        "mdns_url": health_data["mdns_url"],
+        "drivers_loaded": health_data["drivers_loaded"],
+        "devices_loaded": health_data["devices_loaded"],
+        "keepalive_seconds": getattr(settings, "ble_keepalive_seconds", 0.0),
+        "warnings": health_data["warnings"],
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    return report
+
+
+@router.get("/events", dependencies=[Depends(require_api_key)], include_in_schema=False)
+async def event_stream(request: Request) -> StreamingResponse:
+    """Server-Sent Events feed for real-time latency, command, and device updates."""
+    bus: EventBroadcaster | None = getattr(request.app.state, "event_bus", None)
+    if bus is None:
+        bus = EventBroadcaster()
+        request.app.state.event_bus = bus
+    queue = bus.subscribe()
+
+    async def _gen() -> AsyncIterator[str]:
+        try:
+            yield f"event: ready\ndata: {json.dumps({'status': 'connected'})}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=25.0)
+                except TimeoutError:
+                    yield ": ping\n\n"
+                    continue
+                if item is None:
+                    break
+                ev_name, payload = item
+                yield f"event: {ev_name}\ndata: {json.dumps(payload)}\n\n"
+        finally:
+            bus.unsubscribe(queue)
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/drivers", dependencies=[Depends(require_api_key)])
@@ -584,41 +969,43 @@ async def scan_ble(
     request: Request,
     timeout: float = Query(default=5.0, ge=0.2, le=30.0),
     adapter: str | None = Query(default=None),
+    cached: bool = Query(default=False),
 ) -> dict[str, Any]:
+    ble_manager = request.app.state.ble_manager
+    if cached and adapter is None and hasattr(ble_manager, "get_cached_scan"):
+        hit = ble_manager.get_cached_scan()
+        if hit is not None:
+            scan_res, age_s = hit
+            sorted_devices = _enrich_scan_devices(request, scan_res.devices)
+            return {
+                "count": len(sorted_devices),
+                "duration_ms": 0.0,
+                "cached": True,
+                "age_s": age_s,
+                "devices": sorted_devices,
+            }
+
     try:
         clean_adapter = validate_ble_adapter(adapter)
-        result = await request.app.state.ble_manager.scan(timeout=timeout, adapter=clean_adapter)
+        result = await ble_manager.scan(timeout=timeout, adapter=clean_adapter)
     except (BLEError, ValueError) as exc:
         raise _map_execution_error(exc) from exc
 
-    driver_registry = request.app.state.driver_registry
-    existing_map = request.app.state.device_registry.mac_to_name_map()
-    used_names = set(existing_map.values())
+    sorted_devices = _enrich_scan_devices(request, result.devices)
     mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
-
-    enriched: list[dict[str, Any]] = []
-    for dev in result.devices:
-        readings = decode_passive_readings(dev)
-        if readings and mqtt_bridge is not None:
-            await mqtt_bridge.publish_sensor_readings(dev.mac, readings)
-        enriched.append(
-            {
-                "mac": dev.mac,
-                "name": dev.name,
-                "rssi": dev.rssi,
-                "service_uuids": dev.service_uuids,
-                "manufacturer_ids": dev.manufacturer_ids,
-                "service_data": dev.service_data,
-                "readings": readings,
-                "fingerprint": fingerprint_device(
-                    dev, driver_registry, existing_map, used_names=used_names
-                ),
-            }
-        )
-    sorted_devices = sort_scanned_devices(enriched)
+    if mqtt_bridge is not None:
+        for item in sorted_devices:
+            if item["readings"]:
+                await mqtt_bridge.publish_sensor_readings(item["mac"], item["readings"])
+    _publish_event(
+        request,
+        "scan",
+        {"count": len(sorted_devices), "duration_ms": result.duration_ms},
+    )
     return {
         "count": len(sorted_devices),
         "duration_ms": result.duration_ms,
+        "cached": False,
         "devices": sorted_devices,
     }
 
@@ -701,8 +1088,20 @@ async def delete_webhook(token: str, request: Request) -> dict[str, Any]:
     dependencies=[Depends(verify_same_origin)],
 )
 async def trigger_scoped_webhook(token: str, request: Request) -> CommandResponse:
+    limiter = _get_limiter(request)
+    ip = _client_ip(request)
+    if limiter.is_blocked(ip):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed webhook attempts. Wait 60 seconds and try again.",
+            headers={"Retry-After": str(int(limiter.window_s))},
+        )
     try:
         hook = request.app.state.device_registry.get_webhook(token)
+    except UnknownDeviceError as exc:
+        limiter.record_failure(ip)
+        raise _map_execution_error(exc) from exc
+    try:
         resolved, result = await request.app.state.device_registry.trigger(
             request.app.state.ble_manager,
             hook.device,
@@ -711,6 +1110,16 @@ async def trigger_scoped_webhook(token: str, request: Request) -> CommandRespons
         )
     except Exception as exc:
         raise _map_execution_error(exc) from exc
+    _publish_event(
+        request,
+        "command",
+        {
+            "device": resolved.name,
+            "command": hook.command,
+            "duration_ms": result.duration_ms,
+            "warm_hit": bool(getattr(result, "warm_hit", False)),
+        },
+    )
     return CommandResponse(
         mac=result.mac,
         device=resolved.name,
@@ -720,6 +1129,7 @@ async def trigger_scoped_webhook(token: str, request: Request) -> CommandRespons
         steps_executed=result.steps_executed,
         attempts=result.attempts,
         duration_ms=result.duration_ms,
+        warm_hit=bool(getattr(result, "warm_hit", False)),
     )
 
 
@@ -859,6 +1269,7 @@ async def test_unsaved_device(body: TestDeviceRequest, request: Request) -> Comm
         steps_executed=result.steps_executed,
         attempts=result.attempts,
         duration_ms=result.duration_ms,
+        warm_hit=bool(getattr(result, "warm_hit", False)),
     )
 
 
@@ -880,6 +1291,7 @@ async def raw_write(body: RawWriteRequest, request: Request) -> CommandResponse:
         steps_executed=result.steps_executed,
         attempts=result.attempts,
         duration_ms=result.duration_ms,
+        warm_hit=bool(getattr(result, "warm_hit", False)),
     )
 
 
@@ -904,6 +1316,22 @@ async def trigger_device(
     except Exception as exc:
         raise _map_execution_error(exc) from exc
 
+    warm_hit = bool(getattr(result, "warm_hit", False))
+    _publish_event(
+        request,
+        "command",
+        {
+            "device": resolved.name,
+            "command": command,
+            "duration_ms": result.duration_ms,
+            "warm_hit": warm_hit,
+            "ble_stats": (
+                request.app.state.ble_manager.stats()
+                if hasattr(request.app.state.ble_manager, "stats")
+                else {}
+            ),
+        },
+    )
     return CommandResponse(
         mac=result.mac,
         device=resolved.name,
@@ -913,6 +1341,7 @@ async def trigger_device(
         steps_executed=result.steps_executed,
         attempts=result.attempts,
         duration_ms=result.duration_ms,
+        warm_hit=warm_hit,
     )
 
 

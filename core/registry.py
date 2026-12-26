@@ -467,7 +467,67 @@ class DeviceRegistry:
         if scene is None:
             raise UnknownDeviceError(f"Scene '{clean}' not found.")
         results: list[dict[str, Any]] = []
-        for step in scene.steps:
+        idx = 0
+        total = len(scene.steps)
+        while idx < total:
+            step = scene.steps[idx]
+            resolved = self.get(step.device)
+            # Coalesce consecutive step-based commands targeting the same device into one BLE session.
+            if getattr(resolved.driver, "supports_step_batching", False):
+                group_steps = [step]
+                j = idx + 1
+                while j < total and scene.steps[j].device.strip().lower() == resolved.name:
+                    group_steps.append(scene.steps[j])
+                    j += 1
+                if len(group_steps) > 1:
+                    combined_gatt: list[Any] = []
+                    step_payloads: list[list[str]] = []
+                    for g_idx, g_step in enumerate(group_steps):
+                        merged = dict(resolved.entry.default_params)
+                        if g_step.params:
+                            merged.update(g_step.params)
+                        built = resolved.driver.build_steps(g_step.command, merged or None)
+                        step_payloads.append([s.payload_hex for s in built])
+                        if g_idx < len(group_steps) - 1 and g_step.delay_after > 0 and built:
+                            last = built[-1]
+                            built[-1] = type(last)(
+                                characteristic_uuid=last.characteristic_uuid,
+                                payload=last.payload,
+                                response=last.response,
+                                delay_before=last.delay_before,
+                                delay_after=last.delay_after + g_step.delay_after,
+                            )
+                        combined_gatt.extend(built)
+                    profile = getattr(resolved.driver, "profile", None)
+                    options = BleExecutionOptions(
+                        adapter=resolved.entry.adapter,
+                        connect_timeout=resolved.entry.connect_timeout
+                        or getattr(profile, "connect_timeout", None),
+                        retries=(
+                            resolved.entry.retries
+                            if resolved.entry.retries is not None
+                            else getattr(profile, "retries", None)
+                        ),
+                    )
+                    res = await ble_manager.execute_steps(
+                        resolved.entry.mac, combined_gatt, options=options
+                    )
+                    per_step_ms = round(res.duration_ms / len(group_steps), 2)
+                    for g_step, hexes in zip(group_steps, step_payloads):
+                        results.append(
+                            {
+                                "device": resolved.name,
+                                "command": g_step.command,
+                                "payloads_hex": hexes,
+                                "duration_ms": per_step_ms,
+                                "batched": True,
+                            }
+                        )
+                    if group_steps[-1].delay_after > 0:
+                        await asyncio.sleep(group_steps[-1].delay_after)
+                    idx = j
+                    continue
+
             resolved, res = await self.trigger(
                 ble_manager,
                 step.device,
@@ -484,6 +544,7 @@ class DeviceRegistry:
             )
             if step.delay_after > 0:
                 await asyncio.sleep(step.delay_after)
+            idx += 1
         return {"status": "ok", "scene": clean, "steps": results}
 
     # --- Schedules ---

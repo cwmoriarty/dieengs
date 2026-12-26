@@ -38,6 +38,7 @@ mkdir -p "${APP_STAGE}" \
          "${PREFIX_DIR}/etc/rc.syshook.d/start" \
          "${PREFIX_DIR}/etc/rc.syshook.d/stop" \
          "${PREFIX_DIR}/etc/devd" \
+         "${PREFIX_DIR}/etc/newsyslog.conf.d" \
          "${PREFIX_DIR}/etc/inc/plugins.inc.d" \
          "${PREFIX_DIR}/opnsense/service/conf/actions.d" \
          "${PREFIX_DIR}/opnsense/mvc/app/models/OPNsense/DieEngs/Menu" \
@@ -46,7 +47,7 @@ mkdir -p "${APP_STAGE}" \
          "${PREFIX_DIR}/opnsense/mvc/app/controllers/OPNsense/DieEngs/forms" \
          "${PREFIX_DIR}/opnsense/mvc/app/views/OPNsense/DieEngs"
 
-for item in app.py cli.py config.py pyproject.toml devices.yaml devices.example.yaml api core drivers mqtt ui opnsense; do
+for item in LICENSE THIRD_PARTY_LICENSES.md app.py cli.py config.py pyproject.toml devices.yaml devices.example.yaml api core drivers mqtt ui opnsense; do
     if [ -e "${REPO_ROOT}/${item}" ]; then
         cp -R "${REPO_ROOT}/${item}" "${APP_STAGE}/${item}"
     fi
@@ -76,6 +77,8 @@ chmod 0755 "${PREFIX_DIR}/etc/rc.syshook.d/stop/10-dieengs"
 
 install -m 0644 "${REPO_ROOT}/opnsense/devd/dieengs-usb.conf" \
     "${PREFIX_DIR}/etc/devd/dieengs-usb.conf"
+install -m 0644 "${REPO_ROOT}/opnsense/newsyslog/dieengs.conf" \
+    "${PREFIX_DIR}/etc/newsyslog.conf.d/dieengs.conf"
 install -m 0644 "${REPO_ROOT}/opnsense/actions_dieengs.conf" \
     "${PREFIX_DIR}/opnsense/service/conf/actions.d/actions_dieengs.conf"
 install -m 0644 "${REPO_ROOT}/opnsense/plugins.inc.d/dieengs.inc" \

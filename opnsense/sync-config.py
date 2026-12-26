@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import argparse
 import grp
+import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -215,6 +217,103 @@ def sync_config(
     }
 
 
+def read_or_init_token(env_file: Path, *, service_group: str = "dieengs") -> str:
+    """Return DIEENGS_API_KEY from env_file, creating one atomically if absent."""
+    existing = _read_existing_env(env_file)
+    token = _sanitize_single_line(existing.get("DIEENGS_API_KEY", ""))
+    if token:
+        return token
+    return rotate_token(env_file, service_group=service_group, apply_service=False)
+
+
+def rotate_token(
+    env_file: Path,
+    *,
+    service_group: str = "dieengs",
+    apply_service: bool = True,
+) -> str:
+    """Generate a new random DIEENGS_API_KEY, update env_file atomically, and restart if running."""
+    new_token = secrets.token_urlsafe(36)
+    lines: list[str] = []
+    replaced = False
+    if env_file.is_file():
+        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+            if raw_line.strip().startswith("DIEENGS_API_KEY="):
+                lines.append(f"DIEENGS_API_KEY={new_token}")
+                replaced = True
+            else:
+                lines.append(raw_line)
+    if not replaced:
+        lines.append(f"DIEENGS_API_KEY={new_token}")
+    _atomic_write(env_file, "\n".join(lines) + "\n", mode=0o640, group_name=service_group)
+    if apply_service and Path("/usr/local/etc/rc.d/dieengs").is_file():
+        status_proc = subprocess.run(
+            ["/usr/local/etc/rc.d/dieengs", "onestatus"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if status_proc.returncode == 0:
+            subprocess.run(
+                ["/usr/local/etc/rc.d/dieengs", "onerestart"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+    return new_token
+
+
+def collect_diagnostics(env_file: Path) -> dict[str, object]:
+    """Check FreeBSD USB Bluetooth adapters and ng_ubt conflict status for OPNsense UI."""
+    existing = _read_existing_env(env_file)
+    adapter = existing.get("DIEENGS_BLE_ADAPTER", "usb:0")
+    usb_bt: list[str] = []
+    usbconfig_bin = shutil.which("usbconfig")
+    if usbconfig_bin:
+        try:
+            proc = subprocess.run(
+                [usbconfig_bin, "list"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            for line in proc.stdout.splitlines():
+                if any(k in line.lower() for k in ("bluetooth", "csr", "bcm", "realtek", "rtl", "bt")):
+                    usb_bt.append(line.strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    ng_ubt_loaded = False
+    kldstat_bin = shutil.which("kldstat")
+    if kldstat_bin:
+        try:
+            kld = subprocess.run(
+                [kldstat_bin, "-q", "-m", "ng_ubt"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            ng_ubt_loaded = kld.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    warnings: list[str] = []
+    if ng_ubt_loaded:
+        warnings.append(
+            "Kernel module ng_ubt is loaded and may block libusb access. Run 'kldunload ng_ubt'."
+        )
+    if not usb_bt and usbconfig_bin:
+        warnings.append("No USB Bluetooth adapter detected by usbconfig list.")
+    return {
+        "adapter": adapter,
+        "ng_ubt_loaded": ng_ubt_loaded,
+        "usb_bt_devices": usb_bt,
+        "warnings": warnings,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sync OPNsense DieEngs settings to dieengs.env")
     parser.add_argument("--config-xml", type=Path, default=Path("/conf/config.xml"))
@@ -223,7 +322,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", type=Path, default=Path("/usr/local/etc/dieengs/data"))
     parser.add_argument("--app-dir", type=Path, default=Path("/usr/local/dieengs"))
     parser.add_argument("--no-service", action="store_true")
+    parser.add_argument("--print-token", action="store_true")
+    parser.add_argument("--rotate-token", action="store_true")
+    parser.add_argument("--diagnostics", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.print_token:
+        print(read_or_init_token(args.env_file))
+        return 0
+    if args.rotate_token:
+        print(rotate_token(args.env_file, apply_service=not args.no_service))
+        return 0
+    if args.diagnostics:
+        print(json.dumps(collect_diagnostics(args.env_file)))
+        return 0
 
     sync_config(
         config_xml=args.config_xml,

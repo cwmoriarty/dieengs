@@ -271,11 +271,22 @@ pytest -v
 
 ---
 
-## Security and remote access
+## Security, privacy, and legal
 
-- **Always set `DIEENGS_API_KEY`:** Both the LXC and OPNsense installers generate a random token automatically and store it in root-owned `0640` config files readable only by `root` and `dieengs`.
-- **Keep DieEngs on your LAN:** DieEngs serves plain HTTP for local speed and Apple Shortcuts compatibility. Do not forward port `8000` to the internet.
-- **For remote control:** Connect over WireGuard or Tailscale, or put DieEngs behind a TLS reverse proxy (such as OPNsense Caddy, HAProxy, or Nginx).
+- **Authentication:** The OPNsense plugin, Proxmox LXC installer, and `docker-compose.yml` (`DIEENGS_AUTO_AUTH=1`) generate a random `DIEENGS_API_KEY` automatically. The Web UI signs in with an `HttpOnly; SameSite=Strict` HMAC session cookie (optional "Remember on this device"), and failed auth or webhook guesses are rate-limited per IP (`429`).
+- **Keep DieEngs on your LAN:** DieEngs serves plain HTTP for local speed and Apple Shortcuts compatibility. Do not forward port `8000` to the internet. For remote access, use WireGuard, Tailscale, or a TLS reverse proxy (OPNsense Caddy, HAProxy, or Nginx).
+- **Zero telemetry:** DieEngs runs locally and sends no telemetry, analytics, or cloud traffic at runtime.
+- **Physical safety and smart locks:** DieEngs is unofficial community software provided "as is" under the [MIT License](LICENSE). Do not rely on it as the sole control for life-safety systems, unattended machinery, or high-security access control. Always keep a physical key or manual override for smart locks.
+- **Vulnerability disclosure:** See [SECURITY.md](SECURITY.md) for private security reporting and OPNsense repository key rotation.
+- **Licenses and trademarks:** See [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). SwitchBot, Apple, HomeKit, Schlage, Level, Govee, IKEA, LINAK, SOMA, Xiaomi, Ruuvi, Shelly, OPNsense, Proxmox, and Home Assistant are trademarks of their respective owners; DieEngs is not affiliated with or certified by any of them.
+
+---
+
+## Performance tuning
+
+- **BLE keep-alive pool (`DIEENGS_BLE_KEEPALIVE_SECONDS=30`):** DieEngs keeps up to `4` recently used BLE GATT connections warm (`DIEENGS_BLE_MAX_WARM_CONNECTIONS`). Follow-up commands, slider drags, and color picks skip scanning and GATT discovery, cutting latency from ~1–3 s cold to ~15–40 ms warm. Set `DIEENGS_BLE_KEEPALIVE_SECONDS=0` to disconnect after every write.
+- **Same-device scene batching:** Consecutive scene steps on the same device execute over a single BLE session.
+- **Fast Web UI:** `GET /` uses `ETag`/`304` and GZip compression, `GET /bootstrap` loads initial state in one request, `GET /scan?cached=true` returns cached peripherals immediately, and `GET /events` streams live latency and command updates over Server-Sent Events.
 
 ---
 

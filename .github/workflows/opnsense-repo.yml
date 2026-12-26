@@ -63,7 +63,8 @@ jobs:
         run: |
           sleep 3
           BASE="https://raw.githubusercontent.com/${{ github.repository }}/opnsense-repo"
-          curl -fsSI "${BASE}/add-repo.sh"
-          curl -fsSI "${BASE}/FreeBSD:14:amd64/meta.conf"
-          curl -fsSI "${BASE}/FreeBSD:14:amd64/packagesite.pkg"
-          curl -fsSI "${BASE}/FreeBSD:14:amd64/os-dieengs-${{ steps.ver.outputs.version }}.pkg"
+          CURL_RETRY="curl -fsSI --retry 5 --retry-delay 3 --retry-all-errors"
+          ${CURL_RETRY} "${BASE}/add-repo.sh"
+          ${CURL_RETRY} "${BASE}/FreeBSD:14:amd64/meta.conf"
+          ${CURL_RETRY} "${BASE}/FreeBSD:14:amd64/packagesite.pkg"
+          ${CURL_RETRY} "${BASE}/FreeBSD:14:amd64/os-dieengs-${{ steps.ver.outputs.version }}.pkg"

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
+  <script>try{var s=localStorage.getItem("dieengs-color-scheme");if(s==="light"||s==="dark")document.querySelector('meta[name="color-scheme"]').content=s;}catch(e){}</script>
   <meta name="theme-color" content="#2d6a4f">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="DieEngs">
@@ -84,6 +85,14 @@
       color-scheme: light dark;
       accent-color: var(--accent);
       scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
     }
 
     @media (prefers-color-scheme: dark) {
@@ -179,9 +188,13 @@
       box-sizing: border-box;
     }
 
+    [hidden] {
+      display: none !important;
+    }
+
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", Roboto, sans-serif;
+      font-family: "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
       font-size: 0.9375rem;
       line-height: 1.5;
       background-color: var(--bg);
@@ -270,16 +283,19 @@
       color: var(--muted);
     }
 
-    /* Vintage RF bench-instrument telemetry readout bar */
+    /* Recessed vintage bench-instrument phosphor LCD readout bay */
     .telemetry-strip {
+      color-scheme: dark;
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 1px;
-      background-color: var(--hairline);
-      border: 1px solid var(--hairline);
-      border-radius: 0.625rem;
+      background-color: rgba(116, 198, 157, 0.14);
+      border: 1px solid #2b352f;
+      border-top-color: #0d120f;
+      border-radius: 0.5rem;
       overflow: hidden;
       margin-block-end: 2rem;
+      box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.48), 0 1px 0 var(--bevel-top);
     }
 
     @media (max-width: 48rem) {
@@ -289,7 +305,7 @@
     }
 
     .telemetry-cell {
-      background-color: var(--surface);
+      background-color: #141c17;
       padding: 0.75rem 1rem;
       display: flex;
       flex-direction: column;
@@ -297,28 +313,85 @@
     }
 
     .telemetry-label {
+      font-family: var(--mono);
       font-size: 0.75rem;
-      color: var(--muted);
+      color: #849c8f;
       line-height: 1.2;
     }
 
     .telemetry-val {
       font-family: var(--mono);
-      font-size: 0.9375rem;
+      font-size: clamp(0.8125rem, 2.2vw, 0.9375rem);
       font-weight: 500;
       font-variant-numeric: tabular-nums;
-      color: var(--text);
+      color: #d7e4dc;
       display: inline-flex;
       align-items: center;
       gap: 0.5rem;
+      white-space: nowrap;
     }
 
     .telemetry-val.is-accent {
-      color: var(--accent);
+      color: #74c69d;
     }
 
     .telemetry-val.is-warn {
-      color: var(--warn);
+      color: #e6b24c;
+    }
+
+    .slider-scale {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 0.6875rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      padding-inline: 2px;
+      margin-block-start: -0.25rem;
+    }
+
+    .theme-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 0.5rem;
+      background-color: var(--raised);
+      border: 1px solid var(--hairline);
+    }
+
+    .theme-switch button {
+      min-height: 28px;
+      padding: 0.125rem 0.625rem;
+      border: 1px solid transparent;
+      border-radius: 0.375rem;
+      background: transparent;
+      box-shadow: none;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .theme-switch button[aria-pressed="true"] {
+      background-color: var(--surface);
+      border-color: var(--hairline);
+      color: var(--text);
+      box-shadow: inset 0 1px 0 var(--bevel-top);
+    }
+
+    .card-warm-pip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--accent);
+      background-color: var(--accent-soft);
+      padding: 0.125rem 0.5rem;
+      border-radius: 0.375rem;
+    }
+
+    .section-panel[hidden] {
+      display: none;
     }
 
     .status-line {
@@ -336,6 +409,20 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 0.5rem;
+    }
+
+    .header-actions button {
+      min-height: 40px;
+      padding-block: 0.375rem;
+      padding-inline: 0.875rem;
+      font-size: 0.875rem;
+      border-radius: 0.5rem;
+    }
+
+    @media (pointer: coarse) {
+      .header-actions button {
+        min-height: 44px;
+      }
     }
 
     button,
@@ -563,8 +650,14 @@
       padding: 0;
       margin: 0;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 28rem), 1fr));
+      align-items: start;
       gap: 1rem;
+    }
+
+    details.bg-disclosure .card-grid {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 160px;
     }
 
     .card {
@@ -642,6 +735,26 @@
       align-items: flex-start;
       justify-content: space-between;
       gap: 0.75rem;
+    }
+
+    .card-top > div {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .card-top .tag {
+      display: block;
+      max-width: 14rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex-shrink: 0;
+    }
+
+    .slider-track-col {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
     }
 
     .card-top h3 {
@@ -1089,7 +1202,7 @@
           </svg>
         </div>
         <div class="brand-title">
-          <h1>DieEngs <span class="model-code" id="model-version">v0.1.5</span></h1>
+          <h1>DieEngs <span class="model-code" id="model-version">BLE-016</span></h1>
           <p class="status-line" id="bridge-status">Checking adapter</p>
         </div>
       </div>
@@ -1129,7 +1242,7 @@
         <button type="button" class="compact" id="btn-dismiss-banner">Dismiss</button>
       </div>
 
-      <section class="panel" aria-labelledby="my-devices-heading">
+      <section class="panel section-panel" id="devices-section" aria-labelledby="my-devices-heading" hidden>
         <div class="section-head">
           <div>
             <h2 id="my-devices-heading" tabindex="-1">Devices</h2>
@@ -1138,7 +1251,7 @@
         <div id="devices-container"></div>
       </section>
 
-      <section class="panel" aria-labelledby="automations-heading">
+      <section class="panel section-panel" id="automations-section" aria-labelledby="automations-heading" hidden>
         <div class="section-head">
           <div>
             <h2 id="automations-heading">Automations</h2>
@@ -1151,7 +1264,7 @@
         <div id="automations-container"></div>
       </section>
 
-      <section class="panel" aria-labelledby="nearby-heading">
+      <section class="panel" id="scanner-section" aria-labelledby="nearby-heading">
         <div class="section-head">
           <div>
             <h2 id="nearby-heading">Scanner</h2>
@@ -1185,6 +1298,11 @@
     <footer class="foot">
       <span>DieEngs local Bluetooth bridge</span>
       <span id="footer-counts" class="tabular"></span>
+      <div class="theme-switch" role="group" aria-label="Color theme">
+        <button type="button" data-theme-opt="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-theme-opt="light" aria-pressed="false">Light</button>
+        <button type="button" data-theme-opt="dark" aria-pressed="false">Dark</button>
+      </div>
     </footer>
   </div>
 
@@ -1443,6 +1561,7 @@
             name="characteristic_uuid"
             required
             pattern="([0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
+            autocomplete="off"
             autocorrect="off"
             autocapitalize="none"
             spellcheck="false"
@@ -1491,6 +1610,7 @@
             name="driver_id"
             required
             pattern="[a-z0-9][a-z0-9_\-]*"
+            autocomplete="off"
             autocorrect="off"
             autocapitalize="none"
             spellcheck="false"
@@ -1519,6 +1639,7 @@
             type="text"
             id="studio-match-prefix"
             name="match_prefix"
+            autocomplete="off"
             autocorrect="off"
             autocapitalize="none"
             spellcheck="false"
@@ -1586,7 +1707,10 @@
         <figure class="snippet">
           <figcaption id="studio-yaml-caption">
             <span>Saved YAML profile</span>
-            <button type="button" class="compact" id="btn-copy-yaml">Copy YAML</button>
+            <span class="footer-btn-group">
+              <button type="button" class="compact" id="btn-share-yaml-gh">Share to GitHub</button>
+              <button type="button" class="compact" id="btn-copy-yaml">Copy YAML</button>
+            </span>
           </figcaption>
           <pre role="region" aria-labelledby="studio-yaml-caption" tabindex="0"><code id="studio-yaml-code"></code></pre>
         </figure>
@@ -1638,6 +1762,7 @@
     <p class="section-sub">Enter <code>DIEENGS_API_KEY</code>. Stored in an HttpOnly SameSite cookie—never readable by page scripts.</p>
 
     <form id="auth-form" action="/auth/login" method="POST" aria-labelledby="auth-dialog-title" style="margin-block-start: 1rem;">
+      <input type="text" name="username" value="dieengs" autocomplete="username" class="visually-hidden" tabindex="-1" aria-hidden="true">
       <div class="field">
         <label for="auth-token-input">API key <span aria-hidden="true">*</span></label>
         <div class="input-with-toggle">
@@ -2241,12 +2366,19 @@
           return;
         }
         const h = state.health;
-        if (verEl && h.version) verEl.textContent = `v${h.version}`;
+        if (verEl && h.version) verEl.textContent = `BLE-${h.version}`;
         const ready = Boolean(h.dbus_ready && h.adapter_present !== false);
         const warns = Array.isArray(h.warnings) ? h.warnings : [];
+        const radioText = h.scanning
+          ? "Scanning"
+          : h.demo_mode
+            ? "Demo radio"
+            : ready
+              ? (h.backend === "bumble" ? "Bumble USB" : "Ready")
+              : "Check USB";
         radioEl.replaceChildren(
           el("span", { className: ready && warns.length === 0 ? "status-dot ok" : "status-dot warn", "aria-hidden": "true" }),
-          el("span", { textContent: h.scanning ? "Scanning" : ready ? (h.backend === "bumble" ? "Bumble USB" : "Ready") : "Check USB" })
+          el("span", { textContent: radioText })
         );
         radioEl.className = ready && warns.length === 0 ? "telemetry-val is-accent" : "telemetry-val is-warn";
         if (diagBtn) {
@@ -2273,7 +2405,7 @@
 
         const devCount = Object.keys(state.devices).length || h.devices_loaded || 0;
         const drvCount = state.drivers.length || h.drivers_loaded || 0;
-        invEl.textContent = `${plural(devCount, "device")} · ${plural(drvCount, "driver")}`;
+        invEl.textContent = `${devCount} dev · ${drvCount} drv`;
       };
 
       const renderHealth = () => {
@@ -2434,12 +2566,21 @@
               outputEl.textContent = rangeInput.value;
             });
             const submitBtn = el("button", { type: "submit", className: "compact", textContent: "Apply" });
+            const midVal = pSpec.min === 1 && pSpec.max === 100 ? 50 : Math.round((pSpec.min + pSpec.max) / 2);
+            const sliderCol = el("div", { className: "slider-track-col" }, [
+              rangeInput,
+              el("div", { className: "slider-scale", "aria-hidden": "true" }, [
+                el("span", { textContent: String(pSpec.min) }),
+                el("span", { textContent: String(midVal) }),
+                el("span", { textContent: String(pSpec.max) }),
+              ]),
+            ]);
             const form = el(
               "form",
               { className: "param-form", action: `/devices/${deviceName}/${cmdName}`, method: "POST" },
               [
                 el("label", { for: rangeId, textContent: `${sentenceCase(cmdName)} (${pSpec.min}–${pSpec.max})` }),
-                el("div", { className: "param-inline" }, [rangeInput, outputEl, submitBtn]),
+                el("div", { className: "param-inline" }, [sliderCol, outputEl, submitBtn]),
               ]
             );
             form.addEventListener("submit", async (e) => {
@@ -2531,14 +2672,18 @@
       };
 
       const renderDevices = () => {
+        const section = document.getElementById("devices-section");
         const container = document.getElementById("devices-container");
         container.replaceChildren();
         const entries = Object.entries(state.devices);
 
         if (entries.length === 0) {
+          if (section) section.hidden = true;
           return;
         }
+        if (section) section.hidden = false;
 
+        const warmMacs = new Set((state.health && state.health.ble_stats && state.health.ble_stats.warm_macs) || []);
         const grid = el("ul", { className: "card-grid" });
         for (const [name, entry] of entries) {
           const driverMeta = state.driverMap.get(entry.driver);
@@ -2617,18 +2762,25 @@
             openModal("remove-dialog");
           });
 
-          const card = el("li", { className: "card" }, [
+          const isWarm = warmMacs.has(entry.mac.toUpperCase());
+          const warmPip = el("span", { className: "card-warm-pip", "data-warm-pip": entry.mac.toUpperCase(), ...(isWarm ? {} : { hidden: "" }) }, [
+            el("span", { className: "status-dot ok", "aria-hidden": "true" }),
+            el("span", { textContent: "Warm" }),
+          ]);
+          const card = el("li", { className: "card", "data-device-mac": entry.mac.toUpperCase() }, [
             el("div", { className: "card-top" }, [
               el("div", {}, [
                 el("h3", { textContent: headingText }),
                 el("p", { className: "meta-row" }, [
                   el("code", { textContent: name }),
                   el("code", { textContent: entry.mac }),
+                  warmPip,
                 ]),
               ]),
               el("span", {
                 className: "tag ready",
                 textContent: driverMeta ? driverMeta.name : entry.driver,
+                title: driverMeta ? driverMeta.name : entry.driver,
               }),
             ]),
             buildCommandControls(name, driverMeta, cardNoteEl),
@@ -2991,7 +3143,7 @@
               ])
             : null;
 
-        return el("li", { className: "card scan-card-deferred" }, [
+        return el("li", { className: "card" }, [
           el("div", { className: "card-top" }, [
             el("div", {}, [
               el("h3", { textContent: titleText }),
@@ -3981,10 +4133,18 @@
 
       // --- Scenes and Schedules UI ---
       const renderAutomations = () => {
+        const section = document.getElementById("automations-section");
         const wrap = document.getElementById("automations-container");
         wrap.replaceChildren();
         const sceneEntries = Object.entries(state.scenes);
         const schedEntries = Object.entries(state.schedules);
+        const hasDevices = Object.keys(state.devices).length > 0;
+
+        if (!hasDevices && sceneEntries.length === 0 && schedEntries.length === 0) {
+          if (section) section.hidden = true;
+          return;
+        }
+        if (section) section.hidden = false;
 
         if (sceneEntries.length === 0 && schedEntries.length === 0) {
           return;
@@ -4026,7 +4186,7 @@
               delBtn.disabled = false;
             }
           });
-          const summary = (scene.steps || []).map((st) => `${st.device}.${st.command}`).join(" -> ");
+          const summary = (scene.steps || []).map((st) => `${st.device}.${st.command}`).join(" \u2192 ");
           grid.append(
             el("li", { className: "card" }, [
               el("div", { className: "card-top" }, [
@@ -4436,6 +4596,70 @@
         state.webhooks = whData.webhooks || {};
       };
 
+      // --- Theme Switcher (modern-web-guidance: dark-mode-toggle) ---
+      const THEME_KEY = "dieengs-color-scheme";
+      const applyThemeChoice = (choice, { persist = false } = {}) => {
+        const meta = document.querySelector('meta[name="color-scheme"]');
+        const clean = choice === "light" || choice === "dark" ? choice : "auto";
+        if (meta) {
+          meta.content = clean === "auto" ? "light dark" : clean;
+        }
+        if (persist) {
+          try {
+            if (clean === "auto") localStorage.removeItem(THEME_KEY);
+            else localStorage.setItem(THEME_KEY, clean);
+          } catch {
+            // Ignore storage errors in private browsing
+          }
+        }
+        for (const btn of document.querySelectorAll("[data-theme-opt]")) {
+          btn.setAttribute("aria-pressed", btn.dataset.themeOpt === clean ? "true" : "false");
+        }
+      };
+
+      const initThemeSwitcher = () => {
+        let initial = "auto";
+        try {
+          const saved = localStorage.getItem(THEME_KEY);
+          if (saved === "light" || saved === "dark") initial = saved;
+        } catch {
+          initial = "auto";
+        }
+        applyThemeChoice(initial);
+        for (const btn of document.querySelectorAll("[data-theme-opt]")) {
+          btn.addEventListener("click", () => applyThemeChoice(btn.dataset.themeOpt, { persist: true }));
+        }
+        window.addEventListener("storage", (ev) => {
+          if (ev.key === THEME_KEY) {
+            applyThemeChoice(ev.newValue || "auto");
+          }
+        });
+      };
+      initThemeSwitcher();
+
+      // --- Viral 1-Click Share YAML Profile to GitHub ---
+      const shareGhBtn = document.getElementById("btn-share-yaml-gh");
+      if (shareGhBtn) {
+        shareGhBtn.addEventListener("click", () => {
+          const yamlText = (document.getElementById("studio-yaml-code")?.textContent || "").trim();
+          if (!yamlText) return;
+          const driverId = (document.getElementById("studio-driver-id")?.value || "custom_ble").trim();
+          const title = `Add BLE driver profile: ${driverId}`;
+          const body = `Generated in DieEngs GATT Studio:\n\n\`\`\`yaml\n${yamlText}\n\`\`\`\n`;
+          const url = `https://github.com/cwmoriarty/dieengs/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+          window.open(url, "_blank", "noopener");
+        });
+      }
+
+      const syncWarmPips = () => {
+        const warmMacs = new Set(
+          (state.health && state.health.ble_stats && state.health.ble_stats.warm_macs) || []
+        );
+        for (const pip of document.querySelectorAll("[data-warm-pip]")) {
+          pip.hidden = !warmMacs.has(pip.dataset.warmPip || "");
+        }
+      };
+
       const connectLiveEvents = () => {
         if (state.sse) {
           state.sse.close();
@@ -4449,6 +4673,19 @@
             if (payload.ble_stats && state.health) {
               state.health.ble_stats = payload.ble_stats;
               renderTelemetryStrip();
+              syncWarmPips();
+            }
+          } catch {
+            // Ignore malformed event
+          }
+        });
+        es.addEventListener("stats", (ev) => {
+          try {
+            const payload = JSON.parse(ev.data);
+            if (payload.ble_stats && state.health) {
+              state.health.ble_stats = payload.ble_stats;
+              renderTelemetryStrip();
+              syncWarmPips();
             }
           } catch {
             // Ignore malformed event

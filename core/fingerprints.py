@@ -448,13 +448,22 @@ TOP_BLE_SIGNATURES: tuple[EcosystemSignature, ...] = (
     ),
     # --- Passive Smart Home Sensors ---
     EcosystemSignature(
+        brand="BTHome",
+        product="BTHome v2 Broadcast Sensor",
+        category="sensor",
+        support="passive",
+        note="Broadcast environmental/battery telemetry (BTHome v2 fcd2; read-only).",
+        name_prefixes=("BTHome", "SBHT-"),
+        service_uuids=(_u("fcd2"),),
+    ),
+    EcosystemSignature(
         brand="Xiaomi Mijia",
         product="Xiaomi / ATC BLE Sensor",
         category="sensor",
         support="passive",
-        note="Passive MiBeacon / BTHome sensor broadcast (fe95).",
+        note="Passive MiBeacon / ATC1441 environmental sensor broadcast (fe95 / 181a).",
         name_prefixes=("LYWSD", "MJ_HT", "ATC_", "PVVX"),
-        service_uuids=(_u("fe95"),),
+        service_uuids=(_u("fe95"), _u("181a")),
         manufacturer_ids=(911,),
     ),
     EcosystemSignature(

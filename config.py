@@ -96,6 +96,7 @@ class Settings:
     ble_retry_backoff: float = 0.5
     ble_keepalive_seconds: float = 30.0
     ble_max_warm_connections: int = 4
+    demo_mode: bool = False
     auto_generated_api_key_path: Path | None = None
     mqtt_enabled: bool = False
     mqtt_host: str | None = None
@@ -191,6 +192,7 @@ class Settings:
             ble_max_warm_connections=_env_int(
                 "DIEENGS_BLE_MAX_WARM_CONNECTIONS", 4, min_val=1, max_val=16
             ),
+            demo_mode=_env_bool("DIEENGS_DEMO_MODE", False),
             auto_generated_api_key_path=auto_key_path,
             mqtt_enabled=mqtt_enabled,
             mqtt_host=mqtt_host,

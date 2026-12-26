@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import logging
+import os
+import tempfile
 from contextlib import asynccontextmanager
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, AsyncIterator
 
 from fastapi import FastAPI
@@ -12,6 +15,7 @@ from api.routes import EventBroadcaster, FailedAuthLimiter, router
 from config import Settings
 from core.automation import ScheduleRunner
 from core.ble_manager import BLEManager
+from core.demo import DemoBLEBackend, seed_demo_registry
 from core.homekit_ble import (
     HomeKitBLEBridge,
     HomeKitPairingStore,
@@ -49,18 +53,52 @@ def create_app(
         plugins_dir=cfg.plugins_dir,
         extra_dir=custom_drivers_dir,
     )
-    device_registry = DeviceRegistry.load(cfg.devices_file, driver_registry)
-    ble = ble_manager or BLEManager(
-        adapter=cfg.ble_adapter,
-        backend=cfg.ble_backend,
-        connect_timeout=cfg.ble_connect_timeout,
-        write_timeout=cfg.ble_write_timeout,
-        scan_timeout=cfg.ble_scan_timeout,
-        retries=cfg.ble_retries,
-        retry_backoff=cfg.ble_retry_backoff,
-        keepalive_seconds=cfg.ble_keepalive_seconds,
-        max_warm_connections=cfg.ble_max_warm_connections,
-    )
+    devices_file = cfg.devices_file
+    if cfg.demo_mode and not os.getenv("DIEENGS_DEVICES_FILE"):
+        demo_dir = Path(tempfile.gettempdir()) / "dieengs-demo"
+        demo_dir.mkdir(parents=True, exist_ok=True)
+        devices_file = demo_dir / "devices.yaml"
+        custom_drivers_dir = demo_dir / "custom_drivers"
+    device_registry = DeviceRegistry.load(devices_file, driver_registry)
+    if cfg.demo_mode:
+        seed_demo_registry(device_registry)
+    event_bus = EventBroadcaster()
+    auth_limiter = FailedAuthLimiter()
+
+    def _emit_stats(ble_stats: dict[str, Any]) -> None:
+        event_bus.publish("stats", {"ble_stats": ble_stats})
+
+    if ble_manager is not None:
+        ble = ble_manager
+    elif cfg.demo_mode:
+        demo_backend = DemoBLEBackend()
+        ble = BLEManager(
+            adapter=None,
+            backend="bleak",
+            connect_timeout=cfg.ble_connect_timeout,
+            write_timeout=cfg.ble_write_timeout,
+            scan_timeout=min(cfg.ble_scan_timeout, 0.45),
+            retries=0,
+            retry_backoff=0.0,
+            keepalive_seconds=cfg.ble_keepalive_seconds,
+            max_warm_connections=cfg.ble_max_warm_connections,
+            client_factory=demo_backend.client_factory,
+            scanner_factory=demo_backend.scanner_factory,
+            on_stats_change=_emit_stats,
+        )
+    else:
+        ble = BLEManager(
+            adapter=cfg.ble_adapter,
+            backend=cfg.ble_backend,
+            connect_timeout=cfg.ble_connect_timeout,
+            write_timeout=cfg.ble_write_timeout,
+            scan_timeout=cfg.ble_scan_timeout,
+            retries=cfg.ble_retries,
+            retry_backoff=cfg.ble_retry_backoff,
+            keepalive_seconds=cfg.ble_keepalive_seconds,
+            max_warm_connections=cfg.ble_max_warm_connections,
+            on_stats_change=_emit_stats,
+        )
     mqtt_bridge = (
         MQTTBridge(cfg, ble, device_registry)
         if (cfg.mqtt_enabled and cfg.mqtt_host)
@@ -74,8 +112,6 @@ def create_app(
     )
     homekit_ble = HomeKitBLEBridge(HomeKitPairingStore(cfg.resolved_homekit_pairings_file))
     set_homekit_bridge(homekit_ble)
-    event_bus = EventBroadcaster()
-    auth_limiter = FailedAuthLimiter()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -99,7 +135,7 @@ def create_app(
 
     fastapi_app = FastAPI(
         title="DieEngs BLE Bridge",
-        version="0.1.5",
+        version="0.1.6",
         description="Two-way BLE to HTTP and MQTT bridge",
         lifespan=lifespan,
     )

@@ -316,6 +316,12 @@ class MQTTBridge:
                                 if isinstance(message.payload, (bytes, bytearray))
                                 else str(message.payload).encode("utf-8")
                             )
+                            if len(self._inflight_tasks) >= 64:
+                                logger.warning(
+                                    "MQTT inflight task limit reached (64); dropping message on %s.",
+                                    message.topic,
+                                )
+                                continue
                             task = asyncio.create_task(
                                 self._dispatch_message(client, str(message.topic), bytes(raw_payload))
                             )
@@ -385,6 +391,7 @@ class MQTTBridge:
                 "steps_executed": result.steps_executed,
                 "attempts": result.attempts,
                 "duration_ms": result.duration_ms,
+                "warm_hit": bool(getattr(result, "warm_hit", False)),
             }
         except ValidationError as exc:
             return result_topic, {"status": "error", "error": str(exc)}
@@ -433,6 +440,7 @@ class MQTTBridge:
                 "steps_executed": result.steps_executed,
                 "attempts": result.attempts,
                 "duration_ms": result.duration_ms,
+                "warm_hit": bool(getattr(result, "warm_hit", False)),
             }
         except Exception as exc:
             logger.warning("MQTT device command '%s/%s' failed: %s", device_name, command, exc)

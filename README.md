@@ -11,6 +11,7 @@ Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-
 | **OPNsense / FreeBSD** | Signed `os-dieengs` `pkg` repo or 1-line `fetch` script | [OPNsense / FreeBSD](#quick-start-opnsense--freebsd) |
 | **Proxmox VE** | Automated Debian 12 LXC script (`pve-create-lxc.sh`) | [Proxmox VE LXC](#quick-start-proxmox-ve-lxc) |
 | **Linux / Docker** | Prebuilt `ghcr.io/cwmoriarty/dieengs:latest` (`amd64`/`arm64`) | [Docker](#quick-start-docker) |
+| **Try without Bluetooth** | `docker run --rm -p 8000:8000 -e DIEENGS_DEMO_MODE=1 ghcr.io/cwmoriarty/dieengs:latest` | Open `http://localhost:8000` |
 
 ---
 

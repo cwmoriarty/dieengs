@@ -206,7 +206,7 @@ def test_http_etag_bootstrap_cached_scan_diagnostics_and_cookie_auth(tmp_path: P
         assert diag.status_code == 200
         diag_text = json.dumps(diag.json())
         assert secret not in diag_text
-        assert diag.json()["version"] == "0.1.5"
+        assert diag.json()["version"] == client.app.version
 
         # 5. Logout invalidates cookie
         assert client.post("/auth/logout").status_code == 200
@@ -290,3 +290,43 @@ def test_opnsense_zero_ssh_token_rotate_and_legal_packaging(tmp_path: Path) -> N
     assert "DIEENGS_AUTO_AUTH" in (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "ghcr.io/cwmoriarty/dieengs:latest" in (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "tag -l 'v*'" in (REPO_ROOT / "lxc/install.sh").read_text(encoding="utf-8")
+
+
+def test_demo_mode_end_to_end_and_bthome_fingerprint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DIEENGS_DEVICES_FILE", str(tmp_path / "demo_devices.yaml"))
+    settings = Settings(
+        devices_file=tmp_path / "demo_devices.yaml",
+        yaml_drivers_dir=REPO_ROOT / "drivers" / "yaml",
+        plugins_dir=REPO_ROOT / "drivers" / "plugins",
+        extra_drivers_dir=tmp_path / "custom_drivers",
+        demo_mode=True,
+        ble_keepalive_seconds=30.0,
+        mdns_enabled=False,
+    )
+    with TestClient(create_app(settings=settings)) as client:
+        boot = client.get("/bootstrap")
+        assert boot.status_code == 200
+        data = boot.json()
+        assert data["health"]["demo_mode"] is True
+        assert data["health"]["backend"] == "demo"
+        assert "studio_bot" in data["devices"]
+        assert "morning_bench" in data["scenes"]
+
+        # Cold then warm command demonstrates keep-alive speedup in demo mode
+        r1 = client.post("/devices/studio_bot/press")
+        r2 = client.post("/devices/studio_bot/press")
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert r1.json()["warm_hit"] is False
+        assert r2.json()["warm_hit"] is True
+        assert r2.json()["duration_ms"] < r1.json()["duration_ms"] / 10
+
+        # Scan completes quickly and fingerprints BTHome v2 as passive sensor
+        scan = client.get("/scan?timeout=5")
+        assert scan.status_code == 200
+        scan_data = scan.json()
+        assert scan_data["count"] == 8
+        bthome = next(d for d in scan_data["devices"] if d["name"] == "BTHome-Patio")
+        assert bthome["fingerprint"]["support"] == "passive"
+        assert bthome["readings"]["temperature_c"] == 16.4
+        assert bthome["readings"]["humidity_pct"] == 62.0
+

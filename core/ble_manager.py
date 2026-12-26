@@ -447,6 +447,7 @@ class BLEManager:
         client_factory: Callable[..., Any] | None = None,
         scanner_factory: Callable[..., Any] | None = None,
         bumble_backend: BumbleBLEBackend | None = None,
+        on_stats_change: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.adapter = adapter
         self.backend = (backend or "auto").strip().lower()
@@ -458,6 +459,7 @@ class BLEManager:
         self.keepalive_seconds = max(0.0, float(keepalive_seconds))
         self.max_warm_connections = max(1, int(max_warm_connections))
         self.max_queue_size = max(1, max_queue_size)
+        self._on_stats_change = on_stats_change
         self._bumble_backend = bumble_backend
         use_bumble = (
             bumble_backend is not None
@@ -524,6 +526,17 @@ class BLEManager:
 
     def stats(self) -> dict[str, Any]:
         """Return live BLE connection-pool and latency telemetry."""
+        # Prune any links whose peripheral dropped asynchronously while idle
+        dead_keys = [
+            key
+            for key, link in self._warm_pool.items()
+            if not getattr(link.client, "is_connected", False)
+        ]
+        for key in dead_keys:
+            dead = self._warm_pool.pop(key, None)
+            if dead is not None:
+                self._cancel_idle_handle(dead)
+
         warm_avg = round(self._warm_ms_total / self._warm_hits, 2) if self._warm_hits else None
         cold_avg = (
             round(self._cold_ms_total / self._cold_connects, 2) if self._cold_connects else None
@@ -887,6 +900,7 @@ class BLEManager:
         deadline = started + scan_seconds
         discovered: dict[str, DiscoveredDevice] = {}
 
+        slice_idx = 0
         while True:
             remaining = deadline - time.perf_counter()
             if remaining <= 0.05:
@@ -898,10 +912,14 @@ class BLEManager:
             slice_timeout = deadline - time.perf_counter()
             if slice_timeout <= 0.05:
                 break
+            evict_first = slice_idx == 0
+            slice_idx += 1
             slice_devices, _, interrupted = await self._enqueue(
                 priority=1,
                 is_write=False,
-                runner=lambda r=slice_timeout: self._scan_slice(r, adapter=effective_adapter),
+                runner=lambda r=slice_timeout, ev=evict_first: self._scan_slice(
+                    r, adapter=effective_adapter, evict_warm=ev
+                ),
             )
             for dev in slice_devices:
                 discovered[dev.mac] = _merge_discovered_devices(discovered.get(dev.mac), dev)
@@ -1023,6 +1041,11 @@ class BLEManager:
                     await self._safe_disconnect(link.client, link.mac)
                 except Exception as exc:
                     logger.debug("Idle BLE eviction cleanup skipped for %s: %s", link.mac, exc)
+                if self._on_stats_change is not None:
+                    try:
+                        self._on_stats_change(self.stats())
+                    except Exception as exc:
+                        logger.debug("BLE stats callback failed after idle eviction: %s", exc)
 
         loop = asyncio.get_running_loop()
         self._sequence += 1
@@ -1144,7 +1167,9 @@ class BLEManager:
                 self._cold_connects += 1
                 self._cold_ms_total += elapsed_ms
                 if use_pool and getattr(client, "is_connected", True):
-                    await self._park_warm_link(pool_key, client, target_uuids)
+                    # Bleak always discovers all GATT services on connect; only Bumble short-circuits to target_uuids.
+                    park_uuids = target_uuids if self._bumble_backend is not None else None
+                    await self._park_warm_link(pool_key, client, park_uuids)
                     parked = True
                 return res
             except (BLEError, TimeoutError, asyncio.TimeoutError, BleakError, KeyError, RuntimeError, OSError) as exc:
@@ -1198,9 +1223,20 @@ class BLEManager:
         timeout: float,
         *,
         adapter: str | None,
+        evict_warm: bool = False,
     ) -> tuple[list[DiscoveredDevice], float, bool]:
         if self._pending_writes > 0:
             return [], 0.0, True
+
+        # Drain idle warm connections at scan start so peripherals resume advertising
+        # and single-slot BLE 4.x dongles do not reject concurrent scan + connection states.
+        if evict_warm and self._warm_pool:
+            await self._evict_all_warm()
+            if self._on_stats_change is not None:
+                try:
+                    self._on_stats_change(self.stats())
+                except Exception as exc:
+                    logger.debug("BLE stats callback failed before scan: %s", exc)
 
         discovered: dict[str, DiscoveredDevice] = {}
 

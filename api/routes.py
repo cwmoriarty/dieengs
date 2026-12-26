@@ -574,17 +574,19 @@ async def _build_health_payload(request: Request) -> dict[str, Any]:
     mdns = getattr(request.app.state, "mdns", None)
     settings = request.app.state.settings
     env_info = await _get_cached_ble_env()
-    ready = bool(env_info["dbus_ready"] and env_info.get("adapter_present", True))
+    demo_mode = bool(getattr(settings, "demo_mode", False))
+    ready = True if demo_mode else bool(env_info["dbus_ready"] and env_info.get("adapter_present", True))
     ble_stats = ble_manager.stats() if hasattr(ble_manager, "stats") else {}
     return {
         "status": "ok" if ready else "degraded",
-        "version": getattr(request.app, "version", "0.1.5"),
+        "version": getattr(request.app, "version", "0.1.6"),
+        "demo_mode": demo_mode,
         "platform": env_info.get("platform"),
-        "backend": env_info.get("backend"),
-        "dbus_ready": env_info["dbus_ready"],
-        "adapter_present": env_info.get("adapter_present", True),
-        "ng_ubt_loaded": bool(env_info.get("ng_ubt_loaded", False)),
-        "warnings": list(env_info.get("warnings") or []),
+        "backend": "demo" if demo_mode else env_info.get("backend"),
+        "dbus_ready": True if demo_mode else env_info["dbus_ready"],
+        "adapter_present": True if demo_mode else env_info.get("adapter_present", True),
+        "ng_ubt_loaded": False if demo_mode else bool(env_info.get("ng_ubt_loaded", False)),
+        "warnings": [] if demo_mode else list(env_info.get("warnings") or []),
         "auth_required": bool(getattr(settings, "api_key", None)),
         "queue_depth": ble_manager.queue_depth,
         "scanning": ble_manager.is_scanning,
@@ -676,6 +678,7 @@ async def diagnostics(request: Request) -> dict[str, Any]:
     settings = request.app.state.settings
     report = {
         "version": health_data["version"],
+        "demo_mode": health_data["demo_mode"],
         "python": platform.python_version(),
         "os": platform.platform(),
         "status": health_data["status"],
@@ -987,7 +990,8 @@ async def scan_ble(
 
     try:
         clean_adapter = validate_ble_adapter(adapter)
-        result = await ble_manager.scan(timeout=timeout, adapter=clean_adapter)
+        eff_timeout = min(timeout, 0.45) if getattr(request.app.state.settings, "demo_mode", False) else timeout
+        result = await ble_manager.scan(timeout=eff_timeout, adapter=clean_adapter)
     except (BLEError, ValueError) as exc:
         raise _map_execution_error(exc) from exc
 

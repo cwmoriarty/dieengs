@@ -161,6 +161,13 @@ class ScheduleRunner:
             await asyncio.gather(*dispatched, return_exceptions=True)
         return fired
 
+    def _next_sleep_seconds(self, now: datetime | None = None) -> float:
+        if self._poll_interval < 20.0:
+            return self._poll_interval
+        cur = now or datetime.now()
+        to_next_minute = 60.0 - (cur.second + cur.microsecond / 1_000_000.0) + 0.05
+        return max(0.5, min(to_next_minute, 60.5))
+
     async def _loop(self) -> None:
         while not self._stop_event.is_set():
             try:
@@ -168,6 +175,9 @@ class ScheduleRunner:
             except Exception:
                 logger.exception("ScheduleRunner tick failed; continuing loop")
             try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=self._poll_interval)
+                await asyncio.wait_for(
+                    self._stop_event.wait(),
+                    timeout=self._next_sleep_seconds(),
+                )
             except TimeoutError:
                 pass

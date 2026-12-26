@@ -563,10 +563,13 @@ class BLEManager:
                 payloads_hex=[s.payload_hex for s in steps],
             )
 
+        target_uuids = {s.characteristic_uuid for s in steps}
         return await self._enqueue(
             priority=0,
             is_write=True,
-            runner=lambda: self._execute_with_retries(normalized_mac, _session, options),
+            runner=lambda: self._execute_with_retries(
+                normalized_mac, _session, options, target_uuids=target_uuids
+            ),
         )
 
     async def run_custom_session(
@@ -695,7 +698,9 @@ class BLEManager:
         return await self._enqueue(
             priority=0,
             is_write=True,
-            runner=lambda: self._execute_with_retries(normalized_mac, _read, options),
+            runner=lambda: self._execute_with_retries(
+                normalized_mac, _read, options, target_uuids={battery_uuid}
+            ),
         )
 
     async def listen_notifications(
@@ -761,10 +766,15 @@ class BLEManager:
                 "duration_ms": duration_ms,
             }
 
+        listen_targets = {notify_uuid}
+        if probe_uuid:
+            listen_targets.add(probe_uuid)
         return await self._enqueue(
             priority=0,
             is_write=True,
-            runner=lambda: self._execute_with_retries(normalized_mac, _listen, options),
+            runner=lambda: self._execute_with_retries(
+                normalized_mac, _listen, options, target_uuids=listen_targets
+            ),
         )
 
     async def scan(
@@ -910,6 +920,8 @@ class BLEManager:
         mac: str,
         session_fn: Callable[[Any, int, float], Awaitable[Any]],
         options: BleExecutionOptions | None,
+        *,
+        target_uuids: set[str] | None = None,
     ) -> Any:
         opts = options or BleExecutionOptions()
         effective_adapter = validate_ble_adapter(opts.adapter) or self.adapter
@@ -920,7 +932,12 @@ class BLEManager:
         last_error: BLEError = BLEConnectionError(f"BLE operation failed for {mac}")
 
         for attempt in range(1, max_retries + 2):
-            client = self._build_client(mac, timeout=effective_timeout, adapter=effective_adapter)
+            client = self._build_client(
+                mac,
+                timeout=effective_timeout,
+                adapter=effective_adapter,
+                target_uuids=target_uuids,
+            )
             connected = False
             try:
                 await asyncio.wait_for(client.connect(), timeout=effective_timeout)
@@ -1014,11 +1031,24 @@ class BLEManager:
         except (BleakError, TimeoutError, OSError) as exc:
             logger.warning("Failed to stop BLE scanner cleanly: %s", exc)
 
-    def _build_client(self, mac: str, *, timeout: float, adapter: str | None) -> Any:
+    def _build_client(
+        self,
+        mac: str,
+        *,
+        timeout: float,
+        adapter: str | None,
+        target_uuids: set[str] | None = None,
+    ) -> Any:
         if self._client_factory is not None:
             kwargs: dict[str, Any] = {"timeout": timeout}
             if adapter:
                 kwargs["adapter"] = adapter
+            if (
+                target_uuids
+                and self._bumble_backend is not None
+                and self._client_factory == self._bumble_backend.client_factory
+            ):
+                kwargs["target_uuids"] = target_uuids
             return self._client_factory(mac, **kwargs)
         if bleak is None:
             raise BLEConnectionError(

@@ -446,7 +446,7 @@ EOF
 
 cat > /usr/local/etc/rc.syshook.d/start/90-dieengs <<'EOF'
 #!/bin/sh
-/usr/local/etc/rc.d/dieengs onestart
+/usr/local/etc/rc.d/dieengs start
 EOF
 chmod 0755 /usr/local/etc/rc.syshook.d/start/90-dieengs
 

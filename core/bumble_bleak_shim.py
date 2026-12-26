@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -178,6 +179,7 @@ def _build_shim_classes() -> tuple[type[Any], type[Any]]:
             self._connected = False
             self._mtu = 23
             self._notify_handlers: dict[int, Callable[[bytes], None]] = {}
+            self._disconnect_listener: Callable[..., None] | None = None
 
         @property
         def is_connected(self) -> bool:
@@ -188,16 +190,21 @@ def _build_shim_classes() -> tuple[type[Any], type[Any]]:
             return self._mtu
 
         async def connect(self, pair: bool = False, **_kwargs: Any) -> None:
+            deadline = time.monotonic() + max(1.0, self._timeout)
             backend = _require_backend()
             device = await backend.ensure_started()
             target = self._bumble_addr or backend.get_known_address(self._mac) or self._mac
+            unknown_type = isinstance(target, str) and not target.endswith("/P")
+            remaining = max(0.5, deadline - time.monotonic())
+            first_timeout = min(remaining * 0.55, 4.0) if unknown_type else remaining
 
             try:
-                connection = await device.connect(target, timeout=self._timeout)
+                connection = await device.connect(target, timeout=first_timeout)
             except Exception as exc:
-                if isinstance(target, str) and not target.endswith("/P"):
+                if unknown_type:
+                    fallback_timeout = max(0.5, deadline - time.monotonic())
                     try:
-                        connection = await device.connect(f"{self._mac}/P", timeout=min(self._timeout, 4.0))
+                        connection = await device.connect(f"{self._mac}/P", timeout=fallback_timeout)
                     except Exception as inner:
                         raise BleakError(f"Bumble connect failed for {self._mac}: {inner}") from inner
                 else:
@@ -212,6 +219,7 @@ def _build_shim_classes() -> tuple[type[Any], type[Any]]:
                     if self._disconnected_callback is not None:
                         self._disconnected_callback()
 
+                self._disconnect_listener = _on_disconnection
                 connection.on("disconnection", _on_disconnection)
 
             try:
@@ -272,11 +280,18 @@ def _build_shim_classes() -> tuple[type[Any], type[Any]]:
 
         async def disconnect(self) -> None:
             conn = self._connection
+            listener = self._disconnect_listener
             self._connection = None
+            self._disconnect_listener = None
             self._peer = None
             self._connected = False
             self._notify_handlers.clear()
             if conn is not None:
+                if listener is not None and hasattr(conn, "remove_listener"):
+                    try:
+                        conn.remove_listener("disconnection", listener)
+                    except Exception:
+                        logger.debug("Ignoring BumbleBleakClient remove_listener error for %s", self._mac)
                 try:
                     await conn.disconnect()
                 except Exception:

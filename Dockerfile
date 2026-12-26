@@ -9,14 +9,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml ./
+RUN python -c "import pathlib, subprocess, sys, tomllib; data = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8')); deps = data.get('build-system', {}).get('requires', []) + data['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--no-cache-dir', *deps])"
+
 COPY api ./api
 COPY core ./core
 COPY drivers ./drivers
 COPY mqtt ./mqtt
 COPY ui ./ui
-COPY app.py cli.py config.py devices.yaml devices.example.yaml ./
+COPY README.md app.py cli.py config.py devices.yaml devices.example.yaml ./
 
-RUN pip install --no-cache-dir . && \
+RUN pip install --no-cache-dir --no-deps --no-build-isolation . && \
     python cli.py validate-drivers
 
 EXPOSE 8000

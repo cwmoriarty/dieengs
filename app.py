@@ -11,7 +11,12 @@ from api.routes import router
 from config import Settings
 from core.automation import ScheduleRunner
 from core.ble_manager import BLEManager
-from core.homekit_ble import HomeKitBLEBridge, HomeKitPairingStore, set_homekit_bridge
+from core.homekit_ble import (
+    HomeKitBLEBridge,
+    HomeKitPairingStore,
+    clear_homekit_bridge,
+    set_homekit_bridge,
+)
 from core.mdns import MDNSAdvertiser
 from core.registry import DeviceRegistry
 from drivers.loader import load_driver_registry
@@ -77,10 +82,11 @@ def create_app(
                 await mdns.stop()
             await scheduler.stop()
             await ble.stop()
+            clear_homekit_bridge(homekit_ble)
 
     fastapi_app = FastAPI(
         title="DieEngs BLE Bridge",
-        version="0.1.3",
+        version="0.1.4",
         description="Two-way BLE to HTTP and MQTT bridge",
         lifespan=lifespan,
     )

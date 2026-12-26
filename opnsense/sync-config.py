@@ -115,9 +115,12 @@ def sync_config(
     if host_raw and _HOST_RE.match(host_raw):
         host = host_raw
     elif not host_raw:
-        host = existing.get("DIEENGS_HOST") or _detect_lan_ip(root)
-        if not _HOST_RE.match(host):
+        if general is not None:
             host = _detect_lan_ip(root)
+        else:
+            host = existing.get("DIEENGS_HOST") or _detect_lan_ip(root)
+            if not _HOST_RE.match(host):
+                host = _detect_lan_ip(root)
     else:
         raise ValueError(f"Invalid host '{host_raw}'")
 

@@ -586,60 +586,97 @@ def _clean_product_title(brand: str, product: str) -> str:
     return p_clean
 
 
-def _score_match_spec(dev: DiscoveredDevice, spec: DriverMatchSpec) -> int:
+def _score_match_spec(
+    dev: DiscoveredDevice,
+    spec: DriverMatchSpec,
+    *,
+    dev_name: str | None = None,
+    dev_uuids: set[str] | None = None,
+    dev_mfgs: set[int] | None = None,
+) -> int:
     """Return match specificity score (0 = no match, higher = stronger match)."""
     score = 0
-    dev_name = (dev.name or "").strip().lower()
-    dev_uuids = {u.lower() for u in dev.service_uuids}
-    dev_mfgs = set(dev.manufacturer_ids)
+    clean_name = (dev.name or "").strip().lower() if dev_name is None else dev_name
+    uuids = {u.lower() for u in dev.service_uuids} if dev_uuids is None else dev_uuids
+    mfgs = set(dev.manufacturer_ids) if dev_mfgs is None else dev_mfgs
 
-    for svc_uuid, prefixes in spec.service_data_prefixes.items():
-        sd_hex = dev.service_data.get(svc_uuid.lower(), "")
-        if sd_hex and any(sd_hex.startswith(p) for p in prefixes):
-            score += 100
+    if spec.service_data_prefixes and dev.service_data:
+        for svc_uuid, prefixes in spec.service_data_prefixes.items():
+            sd_hex = dev.service_data.get(svc_uuid, "")
+            if sd_hex and any(sd_hex.startswith(p) for p in prefixes):
+                score += 100
 
-    if dev_name:
-        if any(dev_name.startswith(p.lower()) for p in spec.name_prefixes):
+    if clean_name:
+        if spec.name_prefixes and any(clean_name.startswith(p.lower()) for p in spec.name_prefixes):
             score += 80
-        if any(sub.lower() in dev_name for sub in spec.name_contains):
+        if spec.name_contains and any(sub.lower() in clean_name for sub in spec.name_contains):
             score += 60
 
-    if spec.service_uuids and (dev_uuids & {u.lower() for u in spec.service_uuids}):
+    if spec.service_uuids and uuids and any(u in uuids for u in spec.service_uuids):
         score += 70
 
-    if spec.manufacturer_ids and (dev_mfgs & set(spec.manufacturer_ids)):
+    if spec.manufacturer_ids and mfgs and any(m in mfgs for m in spec.manufacturer_ids):
         score += 30
 
     return score
 
 
-def _matches_catalog_sig(dev: DiscoveredDevice, sig: EcosystemSignature) -> int:
-    spec = DriverMatchSpec(
-        name_prefixes=list(sig.name_prefixes),
-        name_contains=list(sig.name_contains),
-        service_uuids=list(sig.service_uuids),
-        manufacturer_ids=list(sig.manufacturer_ids),
-        service_data_prefixes={k: list(v) for k, v in sig.service_data_prefixes.items()},
+_COMPILED_CATALOG: tuple[tuple[EcosystemSignature, DriverMatchSpec], ...] = tuple(
+    (
+        sig,
+        DriverMatchSpec(
+            name_prefixes=list(sig.name_prefixes),
+            name_contains=list(sig.name_contains),
+            service_uuids=list(sig.service_uuids),
+            manufacturer_ids=list(sig.manufacturer_ids),
+            service_data_prefixes={k: list(v) for k, v in sig.service_data_prefixes.items()},
+        ),
     )
-    return _score_match_spec(dev, spec)
+    for sig in TOP_BLE_SIGNATURES
+)
 
 
-def _best_driver_match(dev: DiscoveredDevice, driver_registry: DriverRegistry) -> tuple[Any, int]:
+def _best_driver_match(
+    dev: DiscoveredDevice,
+    driver_registry: DriverRegistry,
+    *,
+    dev_name: str,
+    dev_uuids: set[str],
+    dev_mfgs: set[int],
+) -> tuple[Any, int]:
     best_meta = None
     best_score = 0
     for meta in driver_registry.list_metadata():
-        score = _score_match_spec(dev, meta.match)
+        score = _score_match_spec(
+            dev,
+            meta.match,
+            dev_name=dev_name,
+            dev_uuids=dev_uuids,
+            dev_mfgs=dev_mfgs,
+        )
         if score > best_score:
             best_score = score
             best_meta = meta
     return best_meta, best_score
 
 
-def _best_catalog_match(dev: DiscoveredDevice) -> tuple[EcosystemSignature | None, int]:
+def _best_catalog_match(
+    dev: DiscoveredDevice,
+    *,
+    dev_name: str,
+    dev_uuids: set[str],
+    dev_mfgs: set[int],
+) -> tuple[EcosystemSignature | None, int]:
     best_sig: EcosystemSignature | None = None
     best_score = 0
-    for sig in TOP_BLE_SIGNATURES:
-        score = _matches_catalog_sig(dev, sig)
+    for sig, spec in _COMPILED_CATALOG:
+        score = _score_match_spec(
+            dev,
+            spec,
+            dev_name=dev_name,
+            dev_uuids=dev_uuids,
+            dev_mfgs=dev_mfgs,
+        )
         if score > best_score:
             best_score = score
             best_sig = sig
@@ -668,8 +705,22 @@ def fingerprint_device(
         taken_names.add(chosen)
         return chosen
 
-    best_driver_meta, best_driver_score = _best_driver_match(dev, driver_registry)
-    best_sig, best_sig_score = _best_catalog_match(dev)
+    dev_name = (dev.name or "").strip().lower()
+    dev_uuids = {u.lower() for u in dev.service_uuids}
+    dev_mfgs = set(dev.manufacturer_ids)
+    best_driver_meta, best_driver_score = _best_driver_match(
+        dev,
+        driver_registry,
+        dev_name=dev_name,
+        dev_uuids=dev_uuids,
+        dev_mfgs=dev_mfgs,
+    )
+    best_sig, best_sig_score = _best_catalog_match(
+        dev,
+        dev_name=dev_name,
+        dev_uuids=dev_uuids,
+        dev_mfgs=dev_mfgs,
+    )
 
     # Detect Apple HAP-BLE advertisements (manufacturer ID 0x004C, subtype 0x06)
     # so HomeKit BLE locks are never misclassified as generic Apple personal devices.

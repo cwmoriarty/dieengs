@@ -104,6 +104,19 @@ _BTHOME_SKIP_LEN: dict[int, int] = {
     0x50: 4,  # timestamp
     0x51: 2,  # acceleration
     0x52: 2,  # gyroscope
+    0x55: 4,  # volume storage
+    0x56: 2,  # conductivity
+    0x59: 1,  # count sint8
+    0x5A: 2,  # count sint16
+    0x5B: 4,  # count sint32
+    0x5C: 4,  # power sint32
+    0x5D: 2,  # current sint16
+    0x5E: 2,  # direction uint16
+    0x5F: 2,  # precipitation uint16
+    0x60: 1,  # channel uint8
+    0xF0: 2,  # device type id uint16
+    0xF1: 4,  # firmware version uint32
+    0xF2: 3,  # firmware version uint24
 }
 
 
@@ -150,6 +163,14 @@ def _decode_bthome_v2(sd_hex: str) -> dict[str, Any]:
             val = struct.unpack_from("<h", raw, idx)[0]
             readings["temperature_c"] = round(val * 0.1, 1)
             idx += 2
+        elif obj_id == 0x57 and idx + 1 <= len(raw):  # temperature (1 C, sint8)
+            val = struct.unpack_from("<b", raw, idx)[0]
+            readings["temperature_c"] = float(val)
+            idx += 1
+        elif obj_id == 0x58 and idx + 1 <= len(raw):  # temperature (0.35 C, sint8)
+            val = struct.unpack_from("<b", raw, idx)[0]
+            readings["temperature_c"] = round(val * 0.35, 2)
+            idx += 1
         elif obj_id in {0x53, 0x54} and idx + 1 <= len(raw):  # length-prefixed text / raw
             var_len = raw[idx]
             idx += 1
@@ -194,7 +215,10 @@ def _decode_atc1441(sd_hex: str) -> dict[str, Any]:
         return {}
     if len(raw) == 13:
         temp_raw = struct.unpack_from(">h", raw, 6)[0]
-        out: dict[str, Any] = {"temperature_c": round(temp_raw / 10.0, 1)}
+        temp_c = round(temp_raw / 10.0, 1)
+        if not (-50.0 <= temp_c <= 100.0):
+            return {}
+        out: dict[str, Any] = {"temperature_c": temp_c}
         if 0 <= raw[8] <= 100:
             out["humidity_pct"] = raw[8]
         if 0 <= raw[9] <= 100:
@@ -202,7 +226,10 @@ def _decode_atc1441(sd_hex: str) -> dict[str, Any]:
         return out
     if len(raw) == 15:
         temp_raw, hum_raw = struct.unpack_from("<hH", raw, 6)
-        out = {"temperature_c": round(temp_raw / 100.0, 2)}
+        temp_c = round(temp_raw / 100.0, 2)
+        if not (-50.0 <= temp_c <= 100.0):
+            return {}
+        out = {"temperature_c": temp_c}
         hum = round(hum_raw / 100.0, 1)
         if 0 <= hum <= 100:
             out["humidity_pct"] = hum

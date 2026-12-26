@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import secrets
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -161,11 +163,11 @@ class ToggleScheduleRequest(BaseModel):
 class BackupImportRequest(BaseModel):
     schema_version: int = Field(default=1, ge=1, le=1)
     replace: bool = False
-    devices: dict[str, DeviceEntry] = Field(default_factory=dict)
-    webhooks: dict[str, WebhookEntry] = Field(default_factory=dict)
-    scenes: dict[str, SceneEntry] = Field(default_factory=dict)
-    schedules: dict[str, ScheduleEntry] = Field(default_factory=dict)
-    custom_drivers: list[YamlDriverProfile] = Field(default_factory=list)
+    devices: dict[str, DeviceEntry] = Field(default_factory=dict, max_length=256)
+    webhooks: dict[str, WebhookEntry] = Field(default_factory=dict, max_length=256)
+    scenes: dict[str, SceneEntry] = Field(default_factory=dict, max_length=256)
+    schedules: dict[str, ScheduleEntry] = Field(default_factory=dict, max_length=256)
+    custom_drivers: list[YamlDriverProfile] = Field(default_factory=list, max_length=128)
 
 
 class HomeKitPairRequest(BaseModel):
@@ -301,13 +303,28 @@ async def pwa_icon() -> Response:
     return Response(content=_PWA_ICON_SVG, media_type="image/svg+xml")
 
 
+_ENV_CACHE: tuple[Any, float, dict[str, Any]] | None = None
+_ENV_CACHE_TTL_S = 5.0
+
+
+async def _get_cached_ble_env() -> dict[str, Any]:
+    global _ENV_CACHE
+    now = time.monotonic()
+    fn = inspect_ble_environment
+    if _ENV_CACHE is not None and _ENV_CACHE[0] is fn and (now - _ENV_CACHE[1]) < _ENV_CACHE_TTL_S:
+        return _ENV_CACHE[2]
+    env_info = await asyncio.to_thread(fn, configure_env=False)
+    _ENV_CACHE = (fn, time.monotonic(), env_info)
+    return env_info
+
+
 @router.get("/health")
 async def health(request: Request) -> dict[str, Any]:
     ble_manager = request.app.state.ble_manager
     mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
     mdns = getattr(request.app.state, "mdns", None)
     settings = request.app.state.settings
-    env_info = inspect_ble_environment(configure_env=False)
+    env_info = await _get_cached_ble_env()
     ready = bool(env_info["dbus_ready"] and env_info.get("adapter_present", True))
     return {
         "status": "ok" if ready else "degraded",
@@ -503,7 +520,7 @@ async def read_device_status(device_name: str, request: Request) -> dict[str, An
 # --- HomeKit BLE Pairing (Schlage Sense BR400 replacement / Level / Yale) ---
 @router.get("/homekit/pairings", dependencies=[Depends(require_api_key)])
 async def list_homekit_pairings(request: Request) -> dict[str, Any]:
-    pairings = request.app.state.homekit_ble.store.list_pairings()
+    pairings = await asyncio.to_thread(request.app.state.homekit_ble.store.list_pairings)
     return {"pairings": pairings}
 
 
@@ -971,12 +988,15 @@ async def import_backup(body: BackupImportRequest, request: Request) -> dict[str
     except Exception as exc:
         raise _map_execution_error(exc) from exc
 
-    # 2. Persist custom YAML drivers, then commit devices.yaml atomically
-    prior_custom_ids = {p.id for p in driver_registry.list_custom_yaml_profiles()}
+    # 2. Persist custom YAML drivers, then commit devices.yaml atomically (rollback on failure)
+    prior_custom_profiles = {p.id: p for p in driver_registry.list_custom_yaml_profiles()}
+    prior_custom_ids = set(prior_custom_profiles.keys())
     prior_devices = device_registry.list_devices()
+    written_ids: list[str] = []
     try:
         for profile in body.custom_drivers:
             saved_drv, _ = save_custom_yaml_driver(custom_dir, profile)
+            written_ids.append(profile.id)
             driver_registry.register(saved_drv, allow_replace=True)
 
         device_registry.commit_import(
@@ -995,6 +1015,21 @@ async def import_backup(body: BackupImportRequest, request: Request) -> dict[str
                 if driver_registry.has(stale_id):
                     driver_registry.unregister(stale_id)
     except Exception as exc:
+        # Roll back any custom YAML drivers written before the failure
+        for drv_id in written_ids:
+            if drv_id in prior_custom_profiles:
+                try:
+                    restored_drv, _ = save_custom_yaml_driver(custom_dir, prior_custom_profiles[drv_id])
+                    driver_registry.register(restored_drv, allow_replace=True)
+                except Exception:
+                    logger.debug("Rollback restore skipped for custom driver '%s'", drv_id)
+            else:
+                try:
+                    delete_custom_yaml_driver(custom_dir, drv_id)
+                except Exception:
+                    logger.debug("Rollback delete skipped for custom driver '%s'", drv_id)
+                if driver_registry.has(drv_id):
+                    driver_registry.unregister(drv_id)
         raise _map_execution_error(exc) from exc
 
     mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)

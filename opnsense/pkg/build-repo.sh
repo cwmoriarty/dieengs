@@ -64,7 +64,7 @@ chmod 0755 "${APP_STAGE}/opnsense/install.sh" \
 install -m 0755 "${REPO_ROOT}/opnsense/rc.d/dieengs" "${PREFIX_DIR}/etc/rc.d/dieengs"
 cat > "${PREFIX_DIR}/etc/rc.syshook.d/start/90-dieengs" <<'EOF'
 #!/bin/sh
-/usr/local/etc/rc.d/dieengs onestart
+/usr/local/etc/rc.d/dieengs start
 EOF
 chmod 0755 "${PREFIX_DIR}/etc/rc.syshook.d/start/90-dieengs"
 

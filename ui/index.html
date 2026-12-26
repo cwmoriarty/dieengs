@@ -2115,10 +2115,10 @@
           }
 
           if (
-            paramKeys.length === 3 &&
             paramKeys.includes("r") &&
             paramKeys.includes("g") &&
-            paramKeys.includes("b")
+            paramKeys.includes("b") &&
+            paramKeys.every((k) => k === "r" || k === "g" || k === "b" || params[k].required === false)
           ) {
             const colorId = `color-${deviceName}-${cmdName}`;
             const colorInput = el("input", {
@@ -2437,7 +2437,11 @@
               "ok"
             );
           }
-          await refreshDevicesAndDrivers();
+          await Promise.all([
+            refreshDevicesAndDrivers(),
+            refreshAutomations(),
+            refreshWebhooks(),
+          ]);
           for (const dev of state.scannedDevices) {
             if (dev.fingerprint.already_registered === deviceName) {
               dev.fingerprint.already_registered = null;
@@ -3502,6 +3506,10 @@
             const cName = inputs[0].value.trim();
             const cHex = normalizeHexString(inputs[1].value);
             if (cName && cHex) {
+              if (Object.prototype.hasOwnProperty.call(commands, cName)) {
+                setDialogAlert("studio-dialog-alert", `Duplicate command name '${cName}'. Use unique command names.`);
+                return;
+              }
               commands[cName] = { payload_hex: cHex };
             }
           }
@@ -3604,9 +3612,11 @@
 
       // --- Search Filter and Auth Events ---
       document.getElementById("scan-filter-form").addEventListener("submit", (e) => e.preventDefault());
+      let filterDebounceTimer = null;
       document.getElementById("scan-filter-input").addEventListener("input", (e) => {
         state.filterQuery = e.target.value || "";
-        renderScanResults();
+        clearTimeout(filterDebounceTimer);
+        filterDebounceTimer = setTimeout(renderScanResults, 100);
       });
 
       document.getElementById("btn-scan").addEventListener("click", () => void runScan());
@@ -4051,6 +4061,10 @@
           setDialogAlert("backup-dialog-alert", "Select a backup JSON file first.");
           return;
         }
+        if (file.size > 2 * 1024 * 1024) {
+          setDialogAlert("backup-dialog-alert", "Backup file exceeds the 2 MB limit.");
+          return;
+        }
         const btn = document.getElementById("btn-import-backup");
         btn.disabled = true;
         btn.textContent = "Restoring…";
@@ -4080,6 +4094,13 @@
           });
           document.getElementById("backup-dialog").close();
           await loadCoreData();
+          const macToName = new Map(
+            Object.entries(state.devices).map(([dName, entry]) => [entry.mac.toUpperCase(), dName])
+          );
+          for (const dev of state.scannedDevices) {
+            dev.fingerprint.already_registered = macToName.get(dev.mac.toUpperCase()) || null;
+          }
+          renderScanResults();
           const imp = res.imported || {};
           showBanner(
             `Restored ${plural(imp.devices || 0, "device")}, ${plural(imp.custom_drivers || 0, "custom profile")}, ${plural(imp.scenes || 0, "scene")}, and ${plural(imp.schedules || 0, "schedule")}.`,

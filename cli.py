@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from config import Settings
-from core.ble_manager import BLEError, BLEManager, inspect_ble_environment
+from core.ble_manager import BLEError, BLEManager, inspect_ble_environment, validate_ble_adapter
 from core.fingerprints import fingerprint_device, sort_scanned_devices
 from core.homekit_ble import HomeKitBLEBridge, HomeKitPairingStore, set_homekit_bridge
 from core.mdns import detect_local_ip
@@ -55,8 +55,9 @@ def _parse_kv_params(
 
 
 async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[str, Any]:
+    effective_adapter = validate_ble_adapter(getattr(args, "adapter", None) or settings.ble_adapter)
     ble = BLEManager(
-        adapter=getattr(args, "adapter", None) or settings.ble_adapter,
+        adapter=effective_adapter,
         backend=settings.ble_backend,
         connect_timeout=settings.ble_connect_timeout,
         write_timeout=settings.ble_write_timeout,

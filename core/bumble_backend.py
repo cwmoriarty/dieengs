@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess  # nosec B404
 import time
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,17 @@ logger = logging.getLogger(__name__)
 _BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
 _BUMBLE_SAFE_TRANSPORT_RE = re.compile(r"^(usb|pyusb):([0-9]{1,3}|[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})$")
 _BUMBLE_TRANSPORT_PREFIXES = ("usb:", "pyusb:")
+_MAX_KNOWN_ADDRESSES = 512
+_STANDARD_LOW_PRIORITY_SERVICES = frozenset(
+    {
+        "00001800-0000-1000-8000-00805f9b34fb",  # Generic Access
+        "00001801-0000-1000-8000-00805f9b34fb",  # Generic Attribute
+        "0000180a-0000-1000-8000-00805f9b34fb",  # Device Information
+        "0000180f-0000-1000-8000-00805f9b34fb",  # Battery Service
+    }
+)
+_BATTERY_SERVICE_UUID = "0000180f-0000-1000-8000-00805f9b34fb"
+_BATTERY_CHAR_UUID = "00002a19-0000-1000-8000-00805f9b34fb"
 
 # Standard Bluetooth Core Characteristic property bitmask
 _PROP_FLAGS: tuple[tuple[int, str], ...] = (
@@ -302,11 +314,15 @@ class BumbleClient:
         *,
         timeout: float = 10.0,
         adapter: str | None = None,
+        target_uuids: set[str] | None = None,
     ) -> None:
         self._backend = backend
         self._mac = mac.upper()
         self._timeout = timeout
         self._adapter = adapter
+        self._target_uuids: set[str] | None = (
+            {_norm_uuid(u) for u in target_uuids} if target_uuids else None
+        )
         self._connection: Any | None = None
         self._peer: Any | None = None
         self._services: list[_GattServiceView] = []
@@ -383,17 +399,44 @@ class BumbleClient:
                 raise
 
         self._connection = connection
-        peer = self._backend.create_peer(connection)
-        self._peer = peer
-        # Discover services and characteristics only (skipping slow ATT descriptor
-        # discovery until start_notify() actually needs a CCCD).
-        if hasattr(peer, "discover_services") and hasattr(peer, "discover_characteristics"):
-            await peer.discover_services()
-            for svc in getattr(peer, "services", []) or []:
-                await peer.discover_characteristics(service=svc)
-        else:
-            await peer.discover_all()
-        self._build_service_index(peer)
+        try:
+            peer = self._backend.create_peer(connection)
+            self._peer = peer
+            # Discover services and characteristics only (skipping slow ATT descriptor
+            # discovery until start_notify() actually needs a CCCD). When target UUIDs
+            # are known, prioritize likely services and short-circuit once all are found.
+            if hasattr(peer, "discover_services") and hasattr(peer, "discover_characteristics"):
+                await peer.discover_services()
+                services = list(getattr(peer, "services", []) or [])
+                if self._target_uuids:
+                    want_battery = _BATTERY_CHAR_UUID in self._target_uuids
+                    services.sort(
+                        key=lambda s: (
+                            0
+                            if (want_battery and _norm_uuid(getattr(s, "uuid", "")) == _BATTERY_SERVICE_UUID)
+                            else (
+                                2
+                                if _norm_uuid(getattr(s, "uuid", "")) in _STANDARD_LOW_PRIORITY_SERVICES
+                                else 1
+                            )
+                        )
+                    )
+                    remaining_targets = set(self._target_uuids)
+                    for svc in services:
+                        await peer.discover_characteristics(service=svc)
+                        for ch in getattr(svc, "characteristics", []) or []:
+                            remaining_targets.discard(_norm_uuid(getattr(ch, "uuid", "")))
+                        if not remaining_targets:
+                            break
+                else:
+                    for svc in services:
+                        await peer.discover_characteristics(service=svc)
+            else:
+                await peer.discover_all()
+            self._build_service_index(peer)
+        except BaseException:
+            await self.disconnect()
+            raise
 
     def _build_service_index(self, peer: Any) -> None:
         services_out: list[_GattServiceView] = []
@@ -505,13 +548,21 @@ class BumbleBLEBackend:
         self._transport: Any | None = None
         self._device: Any | None = None
         self._active_spec: str | None = None
-        self._known_addresses: dict[str, Any] = {}
+        self._known_addresses: OrderedDict[str, Any] = OrderedDict()
 
     def remember_address(self, mac: str, address: Any) -> None:
-        self._known_addresses[mac.upper()] = address
+        key = mac.upper()
+        self._known_addresses[key] = address
+        self._known_addresses.move_to_end(key)
+        while len(self._known_addresses) > _MAX_KNOWN_ADDRESSES:
+            self._known_addresses.popitem(last=False)
 
     def get_known_address(self, mac: str) -> Any | None:
-        return self._known_addresses.get(mac.upper())
+        key = mac.upper()
+        addr = self._known_addresses.get(key)
+        if addr is not None:
+            self._known_addresses.move_to_end(key)
+        return addr
 
     def create_peer(self, connection: Any) -> Any:
         if self._peer_factory is not None:
@@ -571,10 +622,12 @@ class BumbleBLEBackend:
         *,
         timeout: float = 10.0,
         adapter: str | None = None,
+        target_uuids: set[str] | None = None,
     ) -> BumbleClient:
         return BumbleClient(
             self,
             mac,
             timeout=timeout,
             adapter=adapter,
+            target_uuids=target_uuids,
         )

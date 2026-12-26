@@ -26,29 +26,57 @@ start_cmd="dieengs_start"
 
 dieengs_grant_bt_usb() {
     # Grant the dieengs group 0660 ONLY on USB Bluetooth HCI class (0xe0/0x01/0x01)
-    # device nodes instead of opening every USB device on the firewall.
+    # device nodes (matching both device-level and composite interface-level descriptors)
+    # instead of opening every USB device on the firewall.
     if [ ! -x /usr/sbin/usbconfig ] || [ ! -x /sbin/devfs ]; then
         return 0
     fi
-    /usr/sbin/usbconfig dump_device_desc 2>/dev/null | awk '
-        /^ugen[0-9]+\.[0-9]+:/ {
-            if (cur != "" && cls == "0x00e0" && subc == "0x0001" && proto == "0x0001") {
-                print cur
+    {
+        /usr/sbin/usbconfig dump_device_desc 2>/dev/null | awk '
+            /^ugen[0-9]+\.[0-9]+:/ {
+                if (cur != "" && cls == "0x00e0" && subc == "0x0001" && proto == "0x0001") {
+                    print cur
+                }
+                cur = $1
+                sub(/:$/, "", cur)
+                sub(/^ugen/, "", cur)
+                cls = ""; subc = ""; proto = ""
             }
-            cur = $1
-            sub(/:$/, "", cur)
-            sub(/^ugen/, "", cur)
-            cls = ""; subc = ""; proto = ""
-        }
-        /bDeviceClass =/ { cls = $3 }
-        /bDeviceSubClass =/ { subc = $3 }
-        /bDeviceProtocol =/ { proto = $3 }
-        END {
-            if (cur != "" && cls == "0x00e0" && subc == "0x0001" && proto == "0x0001") {
-                print cur
+            /bDeviceClass =/ { cls = $3 }
+            /bDeviceSubClass =/ { subc = $3 }
+            /bDeviceProtocol =/ { proto = $3 }
+            END {
+                if (cur != "" && cls == "0x00e0" && subc == "0x0001" && proto == "0x0001") {
+                    print cur
+                }
             }
-        }
-    ' | while IFS= read -r _ugen_id; do
+        '
+        /usr/sbin/usbconfig dump_curr_config_desc 2>/dev/null | awk '
+            /^ugen[0-9]+\.[0-9]+:/ {
+                if (cur != "" && icls == "0x00e0" && isubc == "0x0001" && iproto == "0x0001") {
+                    print cur
+                }
+                cur = $1
+                sub(/:$/, "", cur)
+                sub(/^ugen/, "", cur)
+                icls = ""; isubc = ""; iproto = ""
+            }
+            /Interface [0-9]+/ {
+                if (cur != "" && icls == "0x00e0" && isubc == "0x0001" && iproto == "0x0001") {
+                    print cur
+                }
+                icls = ""; isubc = ""; iproto = ""
+            }
+            /bInterfaceClass =/ { icls = $3 }
+            /bInterfaceSubClass =/ { isubc = $3 }
+            /bInterfaceProtocol =/ { iproto = $3 }
+            END {
+                if (cur != "" && icls == "0x00e0" && isubc == "0x0001" && iproto == "0x0001") {
+                    print cur
+                }
+            }
+        '
+    } | sort -u | while IFS= read -r _ugen_id; do
         [ -n "${_ugen_id}" ] || continue
         /sbin/devfs rule apply path "usb/${_ugen_id}.*" mode 0660 group "${dieengs_group}" >/dev/null 2>&1 || true
     done

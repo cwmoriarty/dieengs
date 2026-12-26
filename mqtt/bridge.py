@@ -38,7 +38,6 @@ def build_ha_discovery_messages(
         "name": friendly,
         "manufacturer": driver_meta.vendor,
         "model": driver_meta.model,
-        "via_device": "dieengs_bridge",
     }
 
     messages: list[tuple[str, dict[str, Any]]] = []
@@ -70,7 +69,7 @@ def build_ha_discovery_messages(
             "device": device_block,
         }
         messages.append((f"{ha_prefix}/lock/dieengs_{device_name}/config", cfg))
-    elif {"on", "off"} <= cmds and ("brightness" in cmds or "color" in cmds):
+    elif {"on", "off"} <= cmds and ("brightness" in cmds or "color" in cmds or "color_temp" in cmds):
         cfg = {
             "name": friendly,
             "unique_id": f"dieengs_{device_name}_light",
@@ -92,6 +91,19 @@ def build_ha_discovery_messages(
             cfg["rgb_command_template"] = (
                 '{"command":"color","params":{"r":{{ red }},"g":{{ green }},"b":{{ blue }}}}'
             )
+        if "color_temp" in cmds:
+            ct_params = driver_meta.commands["color_temp"].params
+            ct_key = "kelvin" if "kelvin" in ct_params else next(iter(ct_params), "kelvin")
+            ct_spec = ct_params.get(ct_key)
+            cfg["color_temp_kelvin"] = True
+            cfg["color_temp_command_topic"] = cmd_topic
+            cfg["color_temp_command_template"] = (
+                f'{{"command":"color_temp","params":{{"{ct_key}":{{{{ value }}}}}}}}'
+            )
+            if ct_spec and ct_spec.min is not None:
+                cfg["min_kelvin"] = int(ct_spec.min)
+            if ct_spec and ct_spec.max is not None:
+                cfg["max_kelvin"] = int(ct_spec.max)
         messages.append((f"{ha_prefix}/light/dieengs_{device_name}/config", cfg))
     elif {"on", "off"} <= cmds:
         cfg = {
@@ -136,9 +148,12 @@ class MQTTBridge:
         self.prefix = settings.mqtt_prefix.strip("/") or "dieengs"
         self.ha_prefix = settings.ha_discovery_prefix.strip("/") or "homeassistant"
         self._task: asyncio.Task[None] | None = None
+        self._inflight_tasks: set[asyncio.Task[None]] = set()
+        self._msg_sem = asyncio.Semaphore(16)
         self._stop_event = asyncio.Event()
         self._connected = False
         self._client: Any | None = None
+        self._tls_ctx: ssl.SSLContext | None = None
 
     @property
     def connected(self) -> bool:
@@ -158,10 +173,15 @@ class MQTTBridge:
 
     async def stop(self) -> None:
         self._stop_event.set()
+        tasks = list(self._inflight_tasks)
         if self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-            self._task = None
+            tasks.append(self._task)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._inflight_tasks.clear()
+        self._task = None
         self._connected = False
         self._client = None
 
@@ -225,13 +245,29 @@ class MQTTBridge:
             except Exception as exc:
                 logger.debug("Skipping HA discovery for %s: %s", name, exc)
 
+    async def _dispatch_message(self, client: Any, topic: str, payload: bytes) -> None:
+        async with self._msg_sem:
+            result_topic, response_payload = await self.handle_message(topic, payload)
+            if result_topic is not None and self._client is client and self._connected:
+                try:
+                    await client.publish(
+                        result_topic,
+                        payload=json.dumps(response_payload),
+                        qos=0,
+                        retain=False,
+                    )
+                except Exception as exc:
+                    logger.debug("MQTT result publish skipped for %s: %s", result_topic, exc)
+
     async def _run_loop(self) -> None:
         if aiomqtt is None or not self.settings.mqtt_host:
             return
         backoff = 1.0
+        if self.settings.mqtt_tls and self._tls_ctx is None:
+            self._tls_ctx = await asyncio.to_thread(ssl.create_default_context)
 
         while not self._stop_event.is_set():
-            tls_ctx = ssl.create_default_context() if self.settings.mqtt_tls else None
+            tls_ctx = self._tls_ctx if self.settings.mqtt_tls else None
             will = aiomqtt.Will(
                 topic=f"{self.prefix}/status",
                 payload="offline",
@@ -280,17 +316,11 @@ class MQTTBridge:
                                 if isinstance(message.payload, (bytes, bytearray))
                                 else str(message.payload).encode("utf-8")
                             )
-                            result_topic, response_payload = await self.handle_message(
-                                str(message.topic),
-                                bytes(raw_payload),
+                            task = asyncio.create_task(
+                                self._dispatch_message(client, str(message.topic), bytes(raw_payload))
                             )
-                            if result_topic is not None:
-                                await client.publish(
-                                    result_topic,
-                                    payload=json.dumps(response_payload),
-                                    qos=0,
-                                    retain=False,
-                                )
+                            self._inflight_tasks.add(task)
+                            task.add_done_callback(self._inflight_tasks.discard)
                     finally:
                         if self._stop_event.is_set():
                             try:

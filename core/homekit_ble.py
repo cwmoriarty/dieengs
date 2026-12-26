@@ -102,11 +102,18 @@ class HomeKitPairingStore:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = asyncio.Lock()
+        self._cache_mtime_ns: int | None = None
+        self._cache_records: dict[str, dict[str, Any]] | None = None
 
     def _read_all_sync(self) -> dict[str, dict[str, Any]]:
         if not self.path.is_file():
+            self._cache_mtime_ns = None
+            self._cache_records = {}
             return {}
         try:
+            mtime_ns = self.path.stat().st_mtime_ns
+            if self._cache_records is not None and self._cache_mtime_ns == mtime_ns:
+                return {k: dict(v) for k, v in self._cache_records.items()}
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             logger.warning("Failed to read HomeKit pairings from %s: %s", self.path, exc)
@@ -117,6 +124,8 @@ class HomeKitPairingStore:
         for mac, rec in raw.items():
             if isinstance(rec, dict) and isinstance(rec.get("pairing_data"), dict):
                 out[mac.upper()] = rec
+        self._cache_mtime_ns = mtime_ns
+        self._cache_records = {k: dict(v) for k, v in out.items()}
         return out
 
     def _write_all_sync(self, records: dict[str, dict[str, Any]]) -> None:
@@ -154,6 +163,11 @@ class HomeKitPairingStore:
                 os.chmod(self.path, 0o600)
             except OSError:
                 pass
+        try:
+            self._cache_mtime_ns = self.path.stat().st_mtime_ns
+        except OSError:
+            self._cache_mtime_ns = None
+        self._cache_records = {k: dict(v) for k, v in records.items()}
 
     @staticmethod
     def _public_summary(record: dict[str, Any]) -> dict[str, Any]:
@@ -300,7 +314,7 @@ class HomeKitBLEBridge:
                     f"HomeKit BLE accessory {target} was not found within {timeout:.1f}s. "
                     "Wake the lock and verify it is within Bluetooth range."
                 )
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.05)
 
     async def pair_accessory(
         self,
@@ -567,6 +581,13 @@ def set_homekit_bridge(bridge: HomeKitBLEBridge | None) -> None:
     """Register the active HomeKitBLEBridge used by the Tier 3 lock plugin."""
     global _ACTIVE_BRIDGE
     _ACTIVE_BRIDGE = bridge
+
+
+def clear_homekit_bridge(bridge: HomeKitBLEBridge) -> None:
+    """Clear the active bridge only if it still refers to the given instance."""
+    global _ACTIVE_BRIDGE
+    if _ACTIVE_BRIDGE is bridge:
+        _ACTIVE_BRIDGE = None
 
 
 def get_homekit_bridge(pairings_file: Path | None = None) -> HomeKitBLEBridge:

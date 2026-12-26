@@ -268,19 +268,25 @@ fi
 chown root:"${SERVICE_GROUP}" "${ENV_FILE}"
 chmod 0640 "${ENV_FILE}"
 
-cat > /etc/rc.conf.d/dieengs <<EOF
+if [ ! -f /etc/rc.conf.d/dieengs ]; then
+    cat > /etc/rc.conf.d/dieengs <<EOF
 dieengs_enable="YES"
 dieengs_user="${SERVICE_USER}"
 dieengs_group="${SERVICE_GROUP}"
 dieengs_app_dir="${APP_DIR}"
 dieengs_env_file="${ENV_FILE}"
 EOF
+fi
 
 ln -sf "${VENV_DIR}/bin/dieengs" /usr/local/bin/dieengs
 rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json
 service devd restart >/dev/null 2>&1 || true
 # Do not restart configd inside a pkg hook: OPNsense's Web UI runs pkg under configd.
-/usr/local/etc/rc.d/dieengs onerestart >/dev/null 2>&1 || true
+if [ -f /conf/config.xml ] && grep -q '<dieengs>' /conf/config.xml 2>/dev/null && [ -f "${APP_DIR}/opnsense/sync-config.py" ]; then
+    "${VENV_PY}" "${APP_DIR}/opnsense/sync-config.py" >/dev/null 2>&1 || true
+else
+    /usr/local/etc/rc.d/dieengs restart >/dev/null 2>&1 || true
+fi
 
 log "Installed! Open http://${LAN_IP}:${PORT} or OPNsense Services > DieEngs BLE Bridge."
 log "API token and settings are in ${ENV_FILE} (root:${SERVICE_GROUP} 0640)."

@@ -58,6 +58,7 @@ find "${APP_STAGE}" -type f -name '*.pyc' -delete 2>/dev/null || true
 chmod 0755 "${APP_STAGE}/opnsense/install.sh" \
            "${APP_STAGE}/opnsense/rc.d/dieengs" \
            "${APP_STAGE}/opnsense/sync-config.py" \
+           "${APP_STAGE}/opnsense/pkg/fetch-freebsd-deps.py" \
            "${APP_STAGE}/opnsense/pkg/post-install.sh" \
            "${APP_STAGE}/opnsense/pkg/pre-deinstall.sh" \
            "${APP_STAGE}/opnsense/pkg/post-deinstall.sh"

@@ -166,6 +166,45 @@ def parse_bumble_advertisement(advertisement: Any) -> tuple[Any, Any]:
     return device_obj, adv_obj
 
 
+def _is_usb_bt_hci_device(dev: Any) -> bool:
+    """Return True if a libusb device advertises USB Bluetooth HCI class (0xE0/0x01/0x01)."""
+    try:
+        if (
+            dev.getDeviceClass() == 0xE0
+            and dev.getDeviceSubClass() == 0x01
+            and dev.getDeviceProtocol() == 0x01
+        ):
+            return True
+        for setting in dev.iterSettings():
+            if (
+                setting.getClass() == 0xE0
+                and setting.getSubClass() == 0x01
+                and setting.getProtocol() == 0x01
+            ):
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def _discover_usb_bt_adapters() -> tuple[list[str], bool]:
+    """Return (['usb:VID:PID', ...], enumerated_ok) via libusb1."""
+    try:
+        import usb1
+    except ImportError:
+        return [], False
+
+    found: list[str] = []
+    try:
+        with usb1.USBContext() as ctx:
+            for dev in ctx.getDeviceIterator():
+                if _is_usb_bt_hci_device(dev):
+                    found.append(f"usb:{dev.getVendorID():04x}:{dev.getProductID():04x}")
+        return found, True
+    except Exception:
+        return [], False
+
+
 def inspect_freebsd_usb_environment(
     *,
     adapter: str | None = None,
@@ -190,6 +229,11 @@ def inspect_freebsd_usb_environment(
 
     libusb_present = any(p.exists() for p in libusb_paths)
     usb_nodes = sorted(p.name for p in dev_usb_dir.iterdir()) if dev_usb_dir.is_dir() else []
+
+    bt_usb_adapters: list[str] = []
+    usb_enumerated = False
+    if usb1_installed and libusb_present:
+        bt_usb_adapters, usb_enumerated = _discover_usb_bt_adapters()
 
     bt_usb_hints: list[str] = []
     usbconfig_bin = shutil.which("usbconfig")
@@ -230,13 +274,24 @@ def inspect_freebsd_usb_environment(
             pass
 
     transport_spec = adapter or "usb:0"
-    adapter_present = bumble_installed and usb1_installed and (libusb_present or bool(usb_nodes))
+    detected_controllers = bt_usb_adapters or bt_usb_hints
     if not bumble_installed:
         warnings.append("Python package 'bumble' is not installed in the DieEngs venv.")
     if not usb1_installed:
         warnings.append("Python package 'libusb1' is not installed in the DieEngs venv.")
     if not libusb_present:
         warnings.append("FreeBSD libusb shared library was not found under /usr/lib.")
+
+    if usb_enumerated:
+        adapter_present = bumble_installed and usb1_installed and libusb_present and bool(detected_controllers)
+        if not detected_controllers:
+            warnings.append(
+                "No USB Bluetooth adapter detected. Plug in a USB BLE dongle "
+                "(and restart dieengs or devd if permissions were just updated)."
+            )
+    else:
+        adapter_present = bumble_installed and usb1_installed and (libusb_present or bool(usb_nodes))
+
     return {
         "platform": "freebsd",
         "backend": "bumble",
@@ -246,7 +301,7 @@ def inspect_freebsd_usb_environment(
         "unprivileged_lxc": False,
         "host_uid": None,
         "bleak_dbus_auth_uid": None,
-        "controllers": bt_usb_hints or ([transport_spec] if adapter_present else []),
+        "controllers": detected_controllers or ([transport_spec] if adapter_present else []),
         "bumble_installed": bumble_installed,
         "usb1_installed": usb1_installed,
         "libusb_present": libusb_present,

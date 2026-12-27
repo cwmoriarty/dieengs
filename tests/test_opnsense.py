@@ -405,3 +405,167 @@ def test_new_switchbot_yaml_drivers_and_ha_switch_discovery() -> None:
     assert fp["support"] == "ready"
     assert fp["suggested_driver"] == "switchbot_color_bulb"
 
+
+def _load_fetch_deps_module() -> Any:
+    import importlib.util
+
+    mod_path = Path(__file__).resolve().parent.parent / "opnsense/pkg/fetch-freebsd-deps.py"
+    spec = importlib.util.spec_from_file_location("fetch_freebsd_deps", mod_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_fetch_freebsd_deps_checksums_flavors_and_rsa_signature(tmp_path: Path) -> None:
+    import json
+    import shutil
+    import tarfile
+
+    mod = _load_fetch_deps_module()
+
+    # 1. Checksum verification across FreeBSD pkg 1.x (hex SHA-256) and 2.x (1$, 2$, 3$, 4$)
+    sample = tmp_path / "sample.pkg"
+    sample.write_bytes(b"freebsd-pkg-test-payload")
+    sha256_hex = hashlib.sha256(sample.read_bytes()).hexdigest()
+    blake2b_z32 = mod._encode_pkg_zbase32(hashlib.blake2b(sample.read_bytes(), digest_size=64).digest())
+    sha256_z32 = mod._encode_pkg_zbase32(hashlib.sha256(sample.read_bytes()).digest())
+    blake2s_z32 = mod._encode_pkg_zbase32(hashlib.blake2s(sample.read_bytes(), digest_size=32).digest())
+
+    for expected in (
+        sha256_hex,
+        f"1${sha256_hex}",
+        f"2${blake2b_z32}",
+        f"3${sha256_z32}",
+        f"4${blake2s_z32}",
+    ):
+        actual, norm = mod.compute_pkg_checksum(sample, expected)
+        assert actual == norm
+
+    with pytest.raises(RuntimeError, match="Unsupported"):
+        mod.compute_pkg_checksum(sample, "9$notvalid")
+    with pytest.raises(RuntimeError, match="Unsupported"):
+        mod.compute_pkg_checksum(sample, "short-bad-sum")
+
+    # 2. Flavor detection picks highest Python flavor first
+    yaml_file = tmp_path / "packagesite.yaml"
+    yaml_file.write_text(
+        "\n".join(
+            [
+                json.dumps({"name": "py311-pydantic-core", "version": "2.41.0"}),
+                json.dumps({"name": "py312-pydantic-core", "version": "2.46.5"}),
+                json.dumps({"name": "python313", "version": "3.13.18"}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert mod.detect_available_flavors(yaml_file) == ["312", "311"]
+
+    # 3. Cryptographic RSA signature verification of packagesite.pkg (accepts valid, rejects untrusted/tampered)
+    openssl_bin = shutil.which("openssl")
+    assert openssl_bin is not None
+    priv_key = tmp_path / "test.key"
+    pub_key = tmp_path / "packagesite.yaml.pub"
+    subprocess.check_call([openssl_bin, "genrsa", "-out", str(priv_key), "2048"], stderr=subprocess.DEVNULL)
+    subprocess.check_call(
+        [openssl_bin, "rsa", "-in", str(priv_key), "-pubout", "-out", str(pub_key)],
+        stderr=subprocess.DEVNULL,
+    )
+    trusted_fp = hashlib.sha256(pub_key.read_bytes()).hexdigest().lower()
+
+    digest_hex_file = tmp_path / "yaml.sha256hex"
+    digest_hex_file.write_bytes(hashlib.sha256(yaml_file.read_bytes()).hexdigest().encode("ascii"))
+    sig_file = tmp_path / "packagesite.yaml.sig"
+    subprocess.check_call(
+        [openssl_bin, "dgst", "-sha256", "-sign", str(priv_key), "-out", str(sig_file), str(digest_hex_file)]
+    )
+
+    valid_pkg = tmp_path / "valid-packagesite.pkg"
+    with tarfile.open(valid_pkg, "w") as tf:
+        tf.add(yaml_file, arcname="packagesite.yaml")
+        tf.add(pub_key, arcname="packagesite.yaml.pub")
+        tf.add(sig_file, arcname="packagesite.yaml.sig")
+
+    extracted = mod.verify_and_extract_catalog(valid_pkg, tmp_path / "ok", trusted_fps={trusted_fp})
+    assert extracted.is_file()
+
+    # Untrusted key fingerprint must fail closed
+    with pytest.raises(RuntimeError, match="Untrusted FreeBSD repository key"):
+        mod.verify_and_extract_catalog(valid_pkg, tmp_path / "untrusted", trusted_fps={"0" * 64})
+
+    # Tampered packagesite.yaml must fail signature verification
+    tampered_yaml = tmp_path / "tampered.yaml"
+    tampered_yaml.write_text('{"name":"py312-evil","version":"1.0"}\n', encoding="utf-8")
+    tampered_pkg = tmp_path / "tampered-packagesite.pkg"
+    with tarfile.open(tampered_pkg, "w") as tf:
+        tf.add(tampered_yaml, arcname="packagesite.yaml")
+        tf.add(pub_key, arcname="packagesite.yaml.pub")
+        tf.add(sig_file, arcname="packagesite.yaml.sig")
+    with pytest.raises(RuntimeError, match="signature verification"):
+        mod.verify_and_extract_catalog(tampered_pkg, tmp_path / "tampered", trusted_fps={trusted_fp})
+
+    # Unsigned archive missing signature files must fail closed
+    unsigned_pkg = tmp_path / "unsigned.pkg"
+    with tarfile.open(unsigned_pkg, "w") as tf:
+        tf.add(yaml_file, arcname="packagesite.yaml")
+    with pytest.raises(RuntimeError, match="missing signature files"):
+        mod.verify_and_extract_catalog(unsigned_pkg, tmp_path / "unsigned", trusted_fps={trusted_fp})
+
+
+def test_freebsd_usb_env_detects_missing_and_present_dongle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    import core.bumble_backend as bb
+
+    fake_libusb = tmp_path / "libusb.so"
+    fake_libusb.write_bytes(b"")
+    monkeypatch.setitem(sys.modules, "bumble", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "usb1", SimpleNamespace())
+    monkeypatch.setattr(bb.shutil, "which", lambda _name: None)
+
+    # No USB BT dongle visible -> adapter_present=False + actionable warning
+    monkeypatch.setattr(bb, "_discover_usb_bt_adapters", lambda: ([], True))
+    env_none = bb.inspect_freebsd_usb_environment(libusb_paths=(fake_libusb,))
+    assert env_none["adapter_present"] is False
+    assert env_none["controllers"] == []
+    assert any("No USB Bluetooth adapter detected" in w for w in env_none["warnings"])
+
+    # Real USB BT dongle visible -> adapter_present=True + VID:PID controller + zero warnings
+    monkeypatch.setattr(bb, "_discover_usb_bt_adapters", lambda: (["usb:0b05:190e"], True))
+    env_found = bb.inspect_freebsd_usb_environment(libusb_paths=(fake_libusb,))
+    assert env_found["adapter_present"] is True
+    assert env_found["controllers"] == ["usb:0b05:190e"]
+    assert env_found["warnings"] == []
+
+
+def test_head_requests_on_root_and_health(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from app import create_app
+    from config import Settings
+
+    root = Path(__file__).resolve().parent.parent
+    devices_file = tmp_path / "devices.yaml"
+    devices_file.write_text("devices: {}\n", encoding="utf-8")
+    extra_dir = tmp_path / "custom_drivers"
+    extra_dir.mkdir()
+    app = create_app(
+        settings=Settings(
+            devices_file=devices_file,
+            yaml_drivers_dir=root / "drivers/yaml",
+            plugins_dir=root / "drivers/plugins",
+            extra_drivers_dir=extra_dir,
+            mdns_enabled=False,
+        )
+    )
+    with TestClient(app) as client:
+        r_root = client.head("/")
+        assert r_root.status_code == 200
+        assert r_root.content == b""
+        assert "etag" in r_root.headers
+
+        r_health = client.head("/health")
+        assert r_health.status_code == 200
+        assert r_health.content == b""
+

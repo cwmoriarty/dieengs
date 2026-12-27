@@ -7,7 +7,7 @@ if [ "${PKG_UPGRADE:-0}" = "1" ]; then
     exit 0
 fi
 
-rm -rf /usr/local/dieengs/.venv
+rm -rf /usr/local/dieengs/.venv /usr/local/dieengs/.runtime
 rm -f /usr/local/bin/dieengs /etc/rc.conf.d/dieengs \
       /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json
 echo "[os-dieengs] Uninstalled. User config in /usr/local/etc/dieengs/ was preserved."

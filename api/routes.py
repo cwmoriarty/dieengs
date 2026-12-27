@@ -453,12 +453,14 @@ def _load_ui_html() -> tuple[str, str]:
     return text, etag
 
 
-@router.get("/", response_class=HTMLResponse, include_in_schema=False)
+@router.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
 async def onboarding_ui(request: Request) -> Response:
     html_text, etag = _load_ui_html()
     headers = {**_UI_SECURITY_HEADERS, "ETag": etag, "Cache-Control": "no-cache"}
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    if request.method == "HEAD":
+        return Response(status_code=status.HTTP_200_OK, headers=headers, media_type="text/html; charset=utf-8")
     return HTMLResponse(html_text, headers=headers)
 
 
@@ -579,7 +581,7 @@ async def _build_health_payload(request: Request) -> dict[str, Any]:
     ble_stats = ble_manager.stats() if hasattr(ble_manager, "stats") else {}
     return {
         "status": "ok" if ready else "degraded",
-        "version": getattr(request.app, "version", "0.1.6"),
+        "version": getattr(request.app, "version", "0.1.7"),
         "demo_mode": demo_mode,
         "platform": env_info.get("platform"),
         "backend": "demo" if demo_mode else env_info.get("backend"),
@@ -601,9 +603,12 @@ async def _build_health_payload(request: Request) -> dict[str, Any]:
     }
 
 
-@router.get("/health")
-async def health(request: Request) -> dict[str, Any]:
-    return await _build_health_payload(request)
+@router.api_route("/health", methods=["GET", "HEAD"])
+async def health(request: Request) -> Response:
+    payload = await _build_health_payload(request)
+    if request.method == "HEAD":
+        return Response(status_code=status.HTTP_200_OK, media_type="application/json")
+    return JSONResponse(payload)
 
 
 def _enrich_scan_devices(request: Request, raw_devices: list[Any]) -> list[dict[str, Any]]:

@@ -110,16 +110,30 @@ dieengs_start() {
     esac
 
     echo "Starting ${name} on ${_host}:${_port}."
-    /usr/sbin/daemon -f -r \
-        -u "${dieengs_user}" \
-        -P "${pidfile}" \
-        -o "${dieengs_log_file}" \
-        -t "${name}" \
-        env DIEENGS_ENV_FILE="${dieengs_env_file}" \
-        "${dieengs_app_dir}/.venv/bin/uvicorn" app:app \
-        --app-dir "${dieengs_app_dir}" \
-        --host "${_host}" \
-        --port "${_port}"
+    if [ -d "${dieengs_app_dir}/.runtime/usr/local/lib" ]; then
+        /usr/sbin/daemon -f -r \
+            -u "${dieengs_user}" \
+            -P "${pidfile}" \
+            -o "${dieengs_log_file}" \
+            -t "${name}" \
+            env DIEENGS_ENV_FILE="${dieengs_env_file}" \
+            LD_LIBRARY_PATH="${dieengs_app_dir}/.runtime/usr/local/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+            "${dieengs_app_dir}/.venv/bin/uvicorn" app:app \
+            --app-dir "${dieengs_app_dir}" \
+            --host "${_host}" \
+            --port "${_port}"
+    else
+        /usr/sbin/daemon -f -r \
+            -u "${dieengs_user}" \
+            -P "${pidfile}" \
+            -o "${dieengs_log_file}" \
+            -t "${name}" \
+            env DIEENGS_ENV_FILE="${dieengs_env_file}" \
+            "${dieengs_app_dir}/.venv/bin/uvicorn" app:app \
+            --app-dir "${dieengs_app_dir}" \
+            --host "${_host}" \
+            --port "${_port}"
+    fi
 }
 
 run_rc_command "$1"

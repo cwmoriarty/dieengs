@@ -32,28 +32,89 @@ download_file() {
     fi
 }
 
-# 1. Locate system Python >= 3.11
-PYTHON_BIN=""
+# 1. Locate system Python >= 3.11, preferring the flavor that matches FreeBSD's
+#    precompiled pydantic-core packages for this ABI (e.g. py312 on FreeBSD 15, py311 on FreeBSD 14).
+#    If OPNsense ships a newer Python (e.g. 3.13) than FreeBSD's binary flavor (e.g. 3.12),
+#    extract a verified private python3XX runtime under ${APP_DIR}/.runtime without touching pkg DB.
+BOOTSTRAP_PY=""
 for candidate in /usr/local/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.11 /usr/local/bin/python3; do
     if [ -x "$candidate" ]; then
         if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-            PYTHON_BIN="$candidate"
+            BOOTSTRAP_PY="$candidate"
             break
         fi
     fi
 done
-if [ -z "$PYTHON_BIN" ]; then
+if [ -z "$BOOTSTRAP_PY" ]; then
     die "Python 3.11+ was not found in /usr/local/bin."
+fi
+
+FREEBSD_ABI="$(pkg config ABI 2>/dev/null || true)"
+FETCH_HELPER="${APP_DIR}/opnsense/pkg/fetch-freebsd-deps.py"
+CAT_CACHE="${TMP_WORK}/freebsd-catalog"
+RUNTIME_DIR="${APP_DIR}/.runtime"
+PYTHON_BIN=""
+USE_PRIVATE_RUNTIME=0
+
+if [ -n "${FREEBSD_ABI}" ] && [ -f "${FETCH_HELPER}" ]; then
+    log "Detecting matching FreeBSD binary Python flavor for ${FREEBSD_ABI}..."
+    FREEBSD_FLAVORS="$("${BOOTSTRAP_PY}" "${FETCH_HELPER}" --abi "${FREEBSD_ABI}" --cache-dir "${CAT_CACHE}" --trusted-fingerprint "${FREEBSD_PKG_FP}" --detect-flavors 2>/dev/null || true)"
+    # shellcheck disable=SC2086
+    for _flv in ${FREEBSD_FLAVORS}; do
+        _mm="$(printf '%s' "${_flv}" | sed 's/^3/3./')"
+        if [ -x "/usr/local/bin/python${_mm}" ]; then
+            PYTHON_BIN="/usr/local/bin/python${_mm}"
+            log "Selected system Python ${_mm} (matches FreeBSD ${FREEBSD_ABI} binary packages)."
+            break
+        fi
+    done
+    if [ -z "${PYTHON_BIN}" ] && [ -n "${FREEBSD_FLAVORS}" ]; then
+        _primary_flv="$(printf '%s' "${FREEBSD_FLAVORS}" | awk '{print $1}')"
+        _primary_mm="$(printf '%s' "${_primary_flv}" | sed 's/^3/3./')"
+        _rt_py="${RUNTIME_DIR}/usr/local/bin/python${_primary_mm}"
+        if [ ! -x "${_rt_py}" ]; then
+            log "System Python does not match FreeBSD binary flavor py${_primary_flv}; installing isolated runtime..."
+            "${BOOTSTRAP_PY}" "${FETCH_HELPER}" \
+                --abi "${FREEBSD_ABI}" \
+                --cache-dir "${CAT_CACHE}" \
+                --trusted-fingerprint "${FREEBSD_PKG_FP}" \
+                --install-runtime "python${_primary_flv}" \
+                --runtime-dir "${RUNTIME_DIR}" || die "Could not install private python${_primary_flv} runtime."
+        fi
+        if [ -x "${_rt_py}" ]; then
+            PYTHON_BIN="${_rt_py}"
+            USE_PRIVATE_RUNTIME=1
+            export LD_LIBRARY_PATH="${RUNTIME_DIR}/usr/local/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+            log "Selected isolated Python ${_primary_mm} runtime (${RUNTIME_DIR})."
+        fi
+    fi
+fi
+if [ -z "${PYTHON_BIN}" ]; then
+    PYTHON_BIN="${BOOTSTRAP_PY}"
+fi
+if [ "${USE_PRIVATE_RUNTIME}" -eq 0 ] && [ -d "${RUNTIME_DIR}" ]; then
+    rm -rf "${RUNTIME_DIR}"
 fi
 
 PY_MM="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 PY_DIGITS="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}{sys.version_info.minor}")')"
 
-# 2. Create isolated venv inheriting OPNsense system packages (cryptography, yaml, cffi)
+# 2. Create isolated venv (recreate if an older install used a different Python minor version)
 VENV_DIR="${APP_DIR}/.venv"
+if [ -x "${VENV_DIR}/bin/python" ]; then
+    _existing_mm="$("${VENV_DIR}/bin/python" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || true)"
+    if [ "${_existing_mm}" != "${PY_MM}" ]; then
+        log "Rebuilding venv from Python ${_existing_mm:-unknown} to Python ${PY_MM}..."
+        rm -rf "${VENV_DIR}"
+    fi
+fi
 if [ ! -x "${VENV_DIR}/bin/python" ]; then
     log "Creating isolated Python ${PY_MM} venv at ${VENV_DIR}..."
-    "$PYTHON_BIN" -m venv --system-site-packages "${VENV_DIR}"
+    if [ "${USE_PRIVATE_RUNTIME}" -eq 1 ]; then
+        PYTHONHOME="${RUNTIME_DIR}/usr/local" "$PYTHON_BIN" -m venv "${VENV_DIR}"
+    else
+        "$PYTHON_BIN" -m venv --system-site-packages "${VENV_DIR}"
+    fi
 fi
 VENV_PY="${VENV_DIR}/bin/python"
 VENV_SITE="$("${VENV_PY}" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
@@ -66,74 +127,39 @@ if ! "${VENV_PY}" -m pip --version >/dev/null 2>&1; then
     fi
 fi
 
-# 3. Extract missing FreeBSD compiled binary packages into venv (read-only pkg fetch)
-fetch_freebsd_into_venv() {
-    _branch="$1"
-    shift
-    _pkgs="$*"
-    _repos="${TMP_WORK}/pkg-repos-${_branch}"
-    _cache="${TMP_WORK}/pkg-cache-${_branch}"
-    _db="${TMP_WORK}/pkg-db-${_branch}"
-    mkdir -p "${_repos}" "${_cache}" "${_db}"
-    _fp_dir="/usr/share/keys/pkg"
-    if [ ! -d "${_fp_dir}/trusted" ]; then
-        _fp_dir="${TMP_WORK}/freebsd-keys"
-        mkdir -p "${_fp_dir}/trusted" "${_fp_dir}/revoked"
-        cat > "${_fp_dir}/trusted/pkg.freebsd.org.2013102301" <<EOF
-function: "sha256"
-fingerprint: "${FREEBSD_PKG_FP}"
-EOF
-    fi
-    cat > "${_repos}/FreeBSD.conf" <<EOF
-FreeBSD: {
-  url: "pkg+https://pkg.freebsd.org/\${ABI}/${_branch}",
-  mirror_type: "srv",
-  signature_type: "fingerprints",
-  fingerprints: "${_fp_dir}",
-  enabled: yes
-}
-EOF
-    pkg -o REPOS_DIR="${_repos}" -o PKG_DBDIR="${_db}" update -q -r FreeBSD
-    # shellcheck disable=SC2086
-    pkg -o REPOS_DIR="${_repos}" -o PKG_DBDIR="${_db}" fetch -y -r FreeBSD -o "${_cache}" ${_pkgs}
-    _found=0
-    for _pkgfile in "${_cache}"/All/*.pkg "${_cache}"/All/*.txz; do
-        if [ -f "${_pkgfile}" ]; then
-            _found=1
-            _ext="${TMP_WORK}/extract"
-            rm -rf "${_ext}"
-            mkdir -p "${_ext}"
-            tar -xf "${_pkgfile}" -C "${_ext}"
-            if [ -d "${_ext}/usr/local/lib/python${PY_MM}/site-packages" ]; then
-                cp -R "${_ext}/usr/local/lib/python${PY_MM}/site-packages/." "${VENV_SITE}/"
-            fi
-        fi
-    done
-    [ "${_found}" -eq 1 ]
-}
-
-MISSING_COMPILED=""
+# 3. Extract missing FreeBSD compiled binary packages into venv via verified fast catalog (~2s)
+REQ_ARGS=""
 if ! "${VENV_PY}" -c 'import pydantic_core, pydantic' >/dev/null 2>&1; then
-    MISSING_COMPILED="${MISSING_COMPILED} py${PY_DIGITS}-pydantic2 py${PY_DIGITS}-pydantic-core"
+    REQ_ARGS="${REQ_ARGS} --require py${PY_DIGITS}-pydantic2 --require py${PY_DIGITS}-pydantic-core"
 fi
 if ! "${VENV_PY}" -c 'import yaml' >/dev/null 2>&1; then
-    MISSING_COMPILED="${MISSING_COMPILED} py${PY_DIGITS}-yaml"
+    REQ_ARGS="${REQ_ARGS} --require py${PY_DIGITS}-pyyaml|py${PY_DIGITS}-yaml"
 fi
 if ! "${VENV_PY}" -c 'import cryptography' >/dev/null 2>&1; then
-    MISSING_COMPILED="${MISSING_COMPILED} py${PY_DIGITS}-cryptography"
+    REQ_ARGS="${REQ_ARGS} --require py${PY_DIGITS}-cryptography"
 fi
-
-if [ -n "${MISSING_COMPILED}" ]; then
-    log "Fetching FreeBSD binary packages into venv:${MISSING_COMPILED}"
-    # shellcheck disable=SC2086
-    if ! fetch_freebsd_into_venv quarterly ${MISSING_COMPILED}; then
-        # shellcheck disable=SC2086
-        fetch_freebsd_into_venv latest ${MISSING_COMPILED} || die "Could not fetch:${MISSING_COMPILED}"
-    fi
+if ! "${VENV_PY}" -c 'import cffi' >/dev/null 2>&1; then
+    REQ_ARGS="${REQ_ARGS} --require py${PY_DIGITS}-cffi --optional py${PY_DIGITS}-pycparser"
 fi
-
+OPT_ARGS=""
 if ! "${VENV_PY}" -c 'import orjson' >/dev/null 2>&1; then
-    fetch_freebsd_into_venv quarterly "py${PY_DIGITS}-orjson" >/dev/null 2>&1 || true
+    OPT_ARGS="${OPT_ARGS} --optional py${PY_DIGITS}-orjson"
+fi
+if ! "${VENV_PY}" -c 'import zeroconf' >/dev/null 2>&1; then
+    OPT_ARGS="${OPT_ARGS} --optional py${PY_DIGITS}-zeroconf"
+fi
+
+if [ -n "${REQ_ARGS}" ] || [ -n "${OPT_ARGS}" ]; then
+    [ -n "${FREEBSD_ABI}" ] || die "Could not determine FreeBSD ABI via 'pkg config ABI'."
+    log "Extracting verified FreeBSD binary packages for Python ${PY_MM}..."
+    # shellcheck disable=SC2086
+    "${BOOTSTRAP_PY}" "${FETCH_HELPER}" \
+        --abi "${FREEBSD_ABI}" \
+        --cache-dir "${CAT_CACHE}" \
+        --trusted-fingerprint "${FREEBSD_PKG_FP}" \
+        --py-mm "${PY_MM}" \
+        --target-site "${VENV_SITE}" \
+        ${REQ_ARGS} ${OPT_ARGS} || die "Could not fetch compiled FreeBSD packages for Python ${PY_MM}."
 fi
 
 # 4. Pin binary packages in constraints.txt and install pure-Python deps + Bumble
@@ -141,7 +167,7 @@ CONSTRAINTS_FILE="${TMP_WORK}/constraints.txt"
 "${VENV_PY}" -c "
 import importlib.metadata as m
 lines = []
-for pkg in ('pydantic', 'pydantic-core', 'PyYAML', 'cryptography', 'cffi', 'orjson'):
+for pkg in ('pydantic', 'pydantic-core', 'PyYAML', 'cryptography', 'cffi', 'orjson', 'zeroconf'):
     try:
         lines.append(f'{pkg}=={m.version(pkg)}')
     except m.PackageNotFoundError:
@@ -150,7 +176,7 @@ open('${CONSTRAINTS_FILE}', 'w', encoding='utf-8').write('\n'.join(lines) + ('\n
 "
 
 log "Installing DieEngs pure-Python runtime and Bumble BLE stack..."
-"${VENV_PY}" -m pip install --quiet --disable-pip-version-check -c "${CONSTRAINTS_FILE}" \
+"${VENV_PY}" -m pip install --quiet --disable-pip-version-check --only-binary=:all: -c "${CONSTRAINTS_FILE}" \
     "setuptools>=68.0,<82.0" \
     "typing-extensions>=4.12.0,<5.0" \
     "annotated-types>=0.6.0,<1.0" \
@@ -169,11 +195,10 @@ log "Installing DieEngs pure-Python runtime and Bumble BLE stack..."
     "libusb1>=3.0.0,<4.0" \
     "pyusb>=1.2.1,<2.0"
 
-"${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps "bumble>=0.0.210,<1.0"
-"${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps "zeroconf>=0.136.0,<1.0" >/dev/null 2>&1 || true
+"${VENV_PY}" -m pip install --quiet --disable-pip-version-check --only-binary=:all: --no-deps "bumble>=0.0.210,<1.0"
 
 if "${VENV_PY}" -c 'import orjson, cryptography' >/dev/null 2>&1; then
-    "${VENV_PY}" -m pip install --quiet --disable-pip-version-check -c "${CONSTRAINTS_FILE}" --no-deps \
+    "${VENV_PY}" -m pip install --quiet --disable-pip-version-check -c "${CONSTRAINTS_FILE}" --no-deps --no-build-isolation \
         "bleak>=0.22.0,<4.0" \
         "bleak-retry-connector>=4.0.0,<6.0" \
         "aiocoap>=0.4.5,<1.0" \
@@ -185,6 +210,14 @@ if "${VENV_PY}" -c 'import orjson, cryptography' >/dev/null 2>&1; then
 fi
 
 "${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation "${APP_DIR}"
+
+# Ensure the unprivileged dieengs user can read and execute the venv and optional private runtime
+chown -R root:wheel "${VENV_DIR}"
+chmod -R a+rX "${VENV_DIR}"
+if [ -d "${RUNTIME_DIR}" ]; then
+    chown -R root:wheel "${RUNTIME_DIR}"
+    chmod -R a+rX "${RUNTIME_DIR}"
+fi
 
 # 5. Service user/group (dedicated dieengs group, NOT operator), root-owned env, user-owned data dir
 if ! pw groupshow "${SERVICE_GROUP}" >/dev/null 2>&1; then
@@ -201,7 +234,7 @@ detect_lan_ip() {
         printf '%s\n' "${DIEENGS_HOST}"
         return
     fi
-    _xml_ip="$("${VENV_PY}" -c "
+    _xml_ip="$("${BOOTSTRAP_PY}" -c "
 import xml.etree.ElementTree as ET, ipaddress
 try:
     root = ET.parse('/conf/config.xml').getroot()
@@ -245,7 +278,7 @@ fi
 
 ENV_FILE="${CONFIG_DIR}/dieengs.env"
 if [ ! -f "${ENV_FILE}" ]; then
-    API_TOKEN="${DIEENGS_API_KEY:-$("${VENV_PY}" -c 'import secrets; print(secrets.token_urlsafe(36))')}"
+    API_TOKEN="${DIEENGS_API_KEY:-$("${BOOTSTRAP_PY}" -c 'import secrets; print(secrets.token_urlsafe(36))')}"
     umask 037
     cat > "${ENV_FILE}" <<EOF
 # DieEngs BLE Bridge configuration (OPNsense / FreeBSD)
@@ -278,12 +311,21 @@ dieengs_env_file="${ENV_FILE}"
 EOF
 fi
 
-ln -sf "${VENV_DIR}/bin/dieengs" /usr/local/bin/dieengs
+rm -f /usr/local/bin/dieengs
+cat > /usr/local/bin/dieengs <<'EOF'
+#!/bin/sh
+if [ -d /usr/local/dieengs/.runtime/usr/local/lib ]; then
+    export LD_LIBRARY_PATH="/usr/local/dieengs/.runtime/usr/local/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+fi
+exec /usr/local/dieengs/.venv/bin/dieengs "$@"
+EOF
+chmod 0755 /usr/local/bin/dieengs
+
 rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json
 service devd restart >/dev/null 2>&1 || true
 # Do not restart configd inside a pkg hook: OPNsense's Web UI runs pkg under configd.
 if [ -f /conf/config.xml ] && grep -q '<dieengs>' /conf/config.xml 2>/dev/null && [ -f "${APP_DIR}/opnsense/sync-config.py" ]; then
-    "${VENV_PY}" "${APP_DIR}/opnsense/sync-config.py" >/dev/null 2>&1 || true
+    "${BOOTSTRAP_PY}" "${APP_DIR}/opnsense/sync-config.py" >/dev/null 2>&1 || true
 else
     /usr/local/etc/rc.d/dieengs restart >/dev/null 2>&1 || true
 fi

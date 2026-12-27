@@ -581,7 +581,7 @@ async def _build_health_payload(request: Request) -> dict[str, Any]:
     ble_stats = ble_manager.stats() if hasattr(ble_manager, "stats") else {}
     return {
         "status": "ok" if ready else "degraded",
-        "version": getattr(request.app, "version", "0.1.7"),
+        "version": getattr(request.app, "version", "0.1.8"),
         "demo_mode": demo_mode,
         "platform": env_info.get("platform"),
         "backend": "demo" if demo_mode else env_info.get("backend"),

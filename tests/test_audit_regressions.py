@@ -540,6 +540,11 @@ def test_infra_and_ui_hardening_invariants() -> None:
     assert 'procname="python"' not in rc_text
     assert '. "${dieengs_env_file}"' not in rc_text
     assert 'dieengs_group:="dieengs"' in rc_text
+    assert "unset dieengs_user dieengs_group" in rc_text
+
+    build_repo_text = (REPO_ROOT / "opnsense/pkg/build-repo.sh").read_text(encoding="utf-8")
+    assert "post-deinstall: <<EOD" in build_repo_text
+    assert "pre-deinstall: <<EOD" in build_repo_text
 
     devd_text = (REPO_ROOT / "opnsense/devd/dieengs-usb.conf").read_text(encoding="utf-8")
     assert '"devclass"' in devd_text and '"0xe0"' in devd_text

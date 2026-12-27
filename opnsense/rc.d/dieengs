@@ -17,6 +17,14 @@ load_rc_config "$name"
 : ${dieengs_env_file:="/usr/local/etc/dieengs/dieengs.env"}
 : ${dieengs_log_file:="/var/log/dieengs.log"}
 
+# Save service account for daemon(8) -u and clear ${name}_user/${name}_group
+# before rc.subr executes: daemon(8) supervises as root and drops privileges
+# for uvicorn, so rc.subr stop/restart must signal daemon(8) as root instead
+# of wrapping kill(1) in `su -m dieengs`.
+_dieengs_run_user="${dieengs_user}"
+_dieengs_run_group="${dieengs_group}"
+unset dieengs_user dieengs_group
+
 pidfile="/var/run/${name}.pid"
 # Do NOT override procname to python: daemon -P writes /usr/sbin/daemon's PID,
 # so rc.subr's check_pidfile must match $command (/usr/sbin/daemon).
@@ -78,7 +86,7 @@ dieengs_grant_bt_usb() {
         '
     } | sort -u | while IFS= read -r _ugen_id; do
         [ -n "${_ugen_id}" ] || continue
-        /sbin/devfs rule apply path "usb/${_ugen_id}.*" mode 0660 group "${dieengs_group}" >/dev/null 2>&1 || true
+        /sbin/devfs rule apply path "usb/${_ugen_id}.*" mode 0660 group "${_dieengs_run_group}" >/dev/null 2>&1 || true
     done
 }
 
@@ -92,7 +100,7 @@ dieengs_read_env_val() {
 dieengs_precmd() {
     dieengs_grant_bt_usb
     touch "${dieengs_log_file}"
-    chown "${dieengs_user}:${dieengs_group}" "${dieengs_log_file}"
+    chown "${_dieengs_run_user}:${_dieengs_run_group}" "${dieengs_log_file}"
     chmod 0640 "${dieengs_log_file}"
 }
 
@@ -112,7 +120,7 @@ dieengs_start() {
     echo "Starting ${name} on ${_host}:${_port}."
     if [ -d "${dieengs_app_dir}/.runtime/usr/local/lib" ]; then
         /usr/sbin/daemon -f -r \
-            -u "${dieengs_user}" \
+            -u "${_dieengs_run_user}" \
             -P "${pidfile}" \
             -o "${dieengs_log_file}" \
             -t "${name}" \
@@ -124,7 +132,7 @@ dieengs_start() {
             --port "${_port}"
     else
         /usr/sbin/daemon -f -r \
-            -u "${dieengs_user}" \
+            -u "${_dieengs_run_user}" \
             -P "${pidfile}" \
             -o "${dieengs_log_file}" \
             -t "${name}" \

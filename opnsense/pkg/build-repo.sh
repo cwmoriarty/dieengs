@@ -157,8 +157,12 @@ binds only to your LAN IP, and adds a Services > DieEngs BLE Bridge page.
 EOD
 scripts: {
   post-install: "/bin/sh /usr/local/dieengs/opnsense/pkg/post-install.sh"
-  pre-deinstall: "/bin/sh /usr/local/dieengs/opnsense/pkg/pre-deinstall.sh"
-  post-deinstall: "/bin/sh /usr/local/dieengs/opnsense/pkg/post-deinstall.sh"
+  pre-deinstall: <<EOD
+$(cat "${SCRIPT_DIR}/pre-deinstall.sh")
+EOD
+  post-deinstall: <<EOD
+$(cat "${SCRIPT_DIR}/post-deinstall.sh")
+EOD
 }
 EOF
 

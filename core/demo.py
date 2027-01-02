@@ -101,6 +101,28 @@ _DEMO_DISCOVERED: tuple[tuple[SimpleNamespace, SimpleNamespace], ...] = (
             service_data={},
         ),
     ),
+    (
+        SimpleNamespace(address="AA:BB:CC:01:02:09", name="GVH5075_4F2A", rssi=-61),
+        SimpleNamespace(
+            local_name="GVH5075_4F2A",
+            rssi=-61,
+            service_uuids=[],
+            # Govee H5075: 22.6°C, 49.5% RH -> 226495 = 0x0374BF, batt 96% (0x60)
+            manufacturer_data={0xEC88: bytes.fromhex("000374bf6000")},
+            service_data={},
+        ),
+    ),
+    (
+        SimpleNamespace(address="AA:BB:CC:01:02:0A", name="Eve Energy 88B1", rssi=-57),
+        SimpleNamespace(
+            local_name="Eve Energy 88B1",
+            rssi=-57,
+            service_uuids=[],
+            # Apple HAP-BLE Outlet (acid=7 -> 0700 LE)
+            manufacturer_data={76: bytes.fromhex("062d00a1b2c3d4e5f6070001000202a1b2c3d4")},
+            service_data={},
+        ),
+    ),
 )
 
 

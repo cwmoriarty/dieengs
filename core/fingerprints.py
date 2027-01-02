@@ -692,14 +692,51 @@ def _best_catalog_match(
     return best_sig, best_score
 
 
+_HAP_BLE_CATEGORIES: dict[int, tuple[str, str]] = {
+    3: ("Fan", "climate"),
+    4: ("Garage Door Opener", "actuator"),
+    5: ("Lightbulb", "lighting"),
+    6: ("Smart Lock", "lock"),
+    7: ("Smart Outlet", "power"),
+    8: ("Switch", "actuator"),
+    9: ("Thermostat", "climate"),
+    10: ("Sensor", "sensor"),
+    14: ("Window Covering", "actuator"),
+    19: ("Air Purifier", "climate"),
+    20: ("Heater", "climate"),
+    21: ("Air Conditioner", "climate"),
+    22: ("Humidifier", "climate"),
+}
+
+_SENSOR_PROTOCOL_LABELS: dict[str, tuple[str, str]] = {
+    "govee_h5075": ("Govee", "Govee BLE Hygrometer (H5075/H510x)"),
+    "govee_h5074": ("Govee", "Govee BLE Hygrometer (H5074)"),
+    "govee_h5179": ("Govee", "Govee BLE Hygrometer (H5179)"),
+    "shelly_blu": ("Shelly BLU", "Shelly BLU BTHome Sensor"),
+    "bthome_v2": ("BTHome", "BTHome v2 BLE Sensor"),
+    "inkbird": ("Inkbird", "Inkbird BLE Thermometer/Hygrometer"),
+    "thermopro": ("ThermoPro", "ThermoPro BLE Hygrometer"),
+    "qingping": ("Qingping", "Qingping / ClearGrass BLE Sensor"),
+    "mibeacon": ("Xiaomi", "Xiaomi MiBeacon BLE Sensor"),
+    "ruuvi_v5": ("Ruuvi", "RuuviTag Environmental Sensor"),
+    "ruuvi_v3": ("Ruuvi", "RuuviTag Environmental Sensor"),
+    "atc1441": ("Xiaomi / ATC", "ATC1441 BLE Thermometer"),
+    "pvvx": ("Xiaomi / PVVX", "PVVX BLE Thermometer"),
+    "switchbot": ("SwitchBot", "SwitchBot BLE Sensor"),
+    "bluetooth_sig": ("Bluetooth SIG", "Standard BLE Sensor"),
+}
+
+
 def fingerprint_device(
     dev: DiscoveredDevice,
     driver_registry: DriverRegistry,
     existing_devices: dict[str, str] | None = None,
     *,
     used_names: set[str] | None = None,
+    readings: dict[str, Any] | None = None,
+    sensor_protocol: str | None = None,
 ) -> dict[str, Any]:
-    """Identify a discovered BLE peripheral against loaded drivers and Top-50 catalog."""
+    """Identify a discovered BLE peripheral against loaded drivers, HAP-BLE, passive sensors, and catalog."""
     mac_to_name = existing_devices or {}
     taken_names = used_names if used_names is not None else set(mac_to_name.values())
     if used_names is not None:
@@ -732,23 +769,20 @@ def fingerprint_device(
     )
 
     # Detect Apple HAP-BLE advertisements (manufacturer ID 0x004C, subtype 0x06)
-    # so HomeKit BLE locks are never misclassified as generic Apple personal devices.
+    # covering locks, lights, plugs, switches, blinds, thermostats, and sensors.
     apple_mfg_hex = dev.manufacturer_data.get(76, "").lower()
     if (
         apple_mfg_hex.startswith("06")
         and best_driver_meta is None
         and (best_sig is None or best_sig.support == "personal")
-        and driver_registry.has("homekit_ble_lock")
     ):
-        # HAP-BLE payload: 06 <len> <sf> <device_id:6B> <acid:2B LE> ...
-        is_lock_cat = False
+        acid: int | None = None
         if len(apple_mfg_hex) >= 22:
             try:
                 acid = int.from_bytes(bytes.fromhex(apple_mfg_hex[18:22]), "little")
-                is_lock_cat = acid == 6
             except ValueError:
-                is_lock_cat = False
-        if is_lock_cat:
+                acid = None
+        if acid == 6 and driver_registry.has("homekit_ble_lock"):
             return {
                 "brand": "HomeKit BLE",
                 "product": dev.name or "HomeKit BLE Smart Lock",
@@ -760,6 +794,20 @@ def fingerprint_device(
                 "already_registered": already_registered,
                 "is_background": False,
                 "note": "HomeKit BLE lock detected. Pair with your 8-digit HomeKit setup code.",
+            }
+        if acid and acid > 0 and driver_registry.has("homekit_ble_accessory"):
+            label, category = _HAP_BLE_CATEGORIES.get(acid, ("Accessory", "actuator"))
+            return {
+                "brand": "HomeKit BLE",
+                "product": dev.name or f"HomeKit BLE {label}",
+                "category": category,
+                "support": "ready",
+                "signal": sig_quality,
+                "suggested_driver": "homekit_ble_accessory",
+                "suggested_name": _assign_name(dev.name or f"homekit_{label}"),
+                "already_registered": already_registered,
+                "is_background": False,
+                "note": f"HomeKit BLE {label.lower()} detected. Pair with your 8-digit HomeKit setup code.",
             }
 
     if best_driver_meta is not None and best_driver_score >= best_sig_score:
@@ -790,18 +838,44 @@ def fingerprint_device(
         )
         support = "ready" if loaded_driver else best_sig.support
         slug_seed = loaded_driver or f"{best_sig.brand}_{best_sig.product}"
-        return {
+        is_passive = support == "passive" or (bool(readings) and support not in {"ready", "personal"})
+        res: dict[str, Any] = {
             "brand": best_sig.brand,
             "product": _clean_product_title(best_sig.brand, best_sig.product),
             "category": best_sig.category,
-            "support": support,
+            "support": "passive" if is_passive else support,
             "signal": sig_quality,
             "suggested_driver": loaded_driver,
             "suggested_name": _assign_name(slug_seed),
             "already_registered": already_registered,
-            "is_background": support == "personal",
+            "is_background": support == "personal" and not is_passive,
             "note": best_sig.note,
         }
+        if is_passive and driver_registry.has("passive_ble_sensor"):
+            res["monitorable"] = True
+            res["suggested_monitor_driver"] = "passive_ble_sensor"
+        return res
+
+    if readings:
+        proto = str(sensor_protocol or "bthome_v2")
+        brand, prod = _SENSOR_PROTOCOL_LABELS.get(proto, ("BLE Sensor", "Passive BLE Sensor"))
+        res = {
+            "brand": brand,
+            "product": dev.name or prod,
+            "category": "sensor",
+            "support": "passive",
+            "sensor_protocol": proto,
+            "signal": sig_quality,
+            "suggested_driver": None,
+            "suggested_name": _assign_name(dev.name or f"{proto}_sensor"),
+            "already_registered": already_registered,
+            "is_background": False,
+            "note": f"Live passive sensor telemetry ({proto}); pin to dashboard with zero pairing.",
+        }
+        if driver_registry.has("passive_ble_sensor"):
+            res["monitorable"] = True
+            res["suggested_monitor_driver"] = "passive_ble_sensor"
+        return res
 
     has_identity = bool(dev.name or dev.service_uuids or dev.service_data)
     seed = dev.name or f"ble_{dev.mac[-5:].replace(':', '')}"

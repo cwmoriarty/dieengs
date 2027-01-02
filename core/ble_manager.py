@@ -4,14 +4,12 @@ import asyncio
 import inspect
 import logging
 import os
-import re
+import struct
 import sys
 import time
-import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Any
 
 try:
@@ -26,6 +24,35 @@ except ImportError:  # pragma: no cover - FreeBSD / OPNsense uses Bumble backend
     class BleakDeviceNotFoundError(BleakError):  # type: ignore[no-redef]
         """Fallback device-not-found error when Bleak is not installed."""
 
+from core.ble_env import (
+    _DEFAULT_DBUS_SOCKET,
+    _HOST_DBUS_SOCKET,
+    _PROC_UID_MAP,
+    _SYS_BLUETOOTH,
+    _extract_dbus_socket_path,
+    configure_lxc_dbus_env,
+    inspect_ble_environment,
+    resolve_host_uid,
+)
+from core.ble_types import (
+    MAX_NOTIFY_PACKETS,
+    MAX_PAYLOAD_BYTES,
+    MAX_QUEUE_DEPTH,
+    BLEConnectionError,
+    BLEError,
+    BLEQueueFullError,
+    BLETimeoutError,
+    BLEWriteError,
+    BleExecutionOptions,
+    BleExecutionResult,
+    BleScanResult,
+    DiscoveredDevice,
+    GattWriteStep,
+    normalize_mac,
+    normalize_uuid,
+    parse_hex_payload,
+    validate_ble_adapter,
+)
 from core.bumble_backend import (
     BumbleBLEBackend,
     inspect_freebsd_usb_environment,
@@ -33,254 +60,7 @@ from core.bumble_backend import (
 )
 
 logger = logging.getLogger(__name__)
-
-_MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$")
-_SHORT_UUID_RE = re.compile(r"^[0-9A-Fa-f]{4}([0-9A-Fa-f]{4})?$")
-_ADAPTER_BLUEZ_RE = re.compile(r"^hci[0-9]{1,3}$")
-_ADAPTER_BUMBLE_RE = re.compile(r"^(usb|pyusb):([0-9]{1,3}|[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})$")
-_BT_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
 _MS_PER_SECOND = 1000
-_HOST_DBUS_SOCKET = Path("/run/host-dbus/system_bus_socket")
-_DEFAULT_DBUS_SOCKET = Path("/run/dbus/system_bus_socket")
-_PROC_UID_MAP = Path("/proc/self/uid_map")
-_SYS_BLUETOOTH = Path("/sys/class/bluetooth")
-
-
-class BLEError(Exception):
-    """Base error for BLE transport failures."""
-
-
-class BLETimeoutError(BLEError):
-    """BLE connection, GATT write, or device lookup timed out."""
-
-
-class BLEConnectionError(BLEError):
-    """BLE connection could not be established."""
-
-
-class BLEWriteError(BLEError):
-    """GATT characteristic write failed."""
-
-
-class BLEQueueFullError(BLEError):
-    """Raised when too many BLE operations are already queued."""
-
-
-MAX_PAYLOAD_BYTES = 512
-MAX_QUEUE_DEPTH = 64
-MAX_NOTIFY_PACKETS = 200
-
-
-def validate_ble_adapter(adapter: str | None) -> str | None:
-    """Allowlist BLE adapter names (BlueZ hciN or Bumble usb:N / usb:VID:PID)."""
-    if adapter is None:
-        return None
-    cleaned = adapter.strip()
-    if not cleaned:
-        return None
-    if _ADAPTER_BLUEZ_RE.match(cleaned) or _ADAPTER_BUMBLE_RE.match(cleaned):
-        return cleaned
-    raise ValueError(
-        f"Invalid BLE adapter '{adapter}'. Use 'hci0' (Linux BlueZ) or 'usb:0' / 'usb:VID:PID' (OPNsense/Bumble)."
-    )
-
-
-def normalize_mac(address: str) -> str:
-    """Validate and normalize a BLE MAC address or CoreBluetooth UUID."""
-    cleaned = address.strip()
-    if _MAC_RE.match(cleaned):
-        return cleaned.replace("-", ":").upper()
-    try:
-        return str(uuid.UUID(cleaned)).upper()
-    except ValueError as exc:
-        raise ValueError(
-            f"Invalid BLE address '{address}'. Use AA:BB:CC:DD:EE:FF or a UUID."
-        ) from exc
-
-
-def normalize_uuid(raw_uuid: str) -> str:
-    """Validate and normalize a 16-bit, 32-bit, or 128-bit GATT UUID."""
-    cleaned = raw_uuid.strip()
-    if _SHORT_UUID_RE.match(cleaned):
-        return f"{cleaned.lower().zfill(8)}{_BT_BASE_UUID_SUFFIX}"
-    try:
-        return str(uuid.UUID(cleaned))
-    except ValueError as exc:
-        raise ValueError(f"Invalid GATT characteristic UUID '{raw_uuid}'.") from exc
-
-
-def parse_hex_payload(payload_hex: str) -> bytes:
-    """Parse a hex string (with optional spaces, colons, dashes, or 0x prefix)."""
-    cleaned = payload_hex.strip().replace(" ", "").replace(":", "").replace("-", "")
-    if cleaned.lower().startswith("0x"):
-        cleaned = cleaned[2:]
-    if not cleaned:
-        raise ValueError("payload_hex must not be empty.")
-    try:
-        data = bytes.fromhex(cleaned)
-    except ValueError as exc:
-        raise ValueError(f"Invalid hex payload '{payload_hex}': {exc}") from exc
-    if len(data) > MAX_PAYLOAD_BYTES:
-        raise ValueError(f"Hex payload exceeds {MAX_PAYLOAD_BYTES}-byte GATT safety limit.")
-    return data
-
-
-def resolve_host_uid(euid: int, uid_map_text: str) -> int:
-    """Map an in-container UID to its outside host UID using /proc/self/uid_map."""
-    for raw_line in uid_map_text.splitlines():
-        parts = raw_line.split()
-        if len(parts) != 3 or not all(part.isdigit() for part in parts):
-            continue
-        ns_start, host_start, length = int(parts[0]), int(parts[1]), int(parts[2])
-        if ns_start <= euid < ns_start + length:
-            return host_start + (euid - ns_start)
-    return euid
-
-
-def _extract_dbus_socket_path(bus_address: str | None, *, host_socket: Path, default_socket: Path) -> Path:
-    if bus_address:
-        for part in bus_address.split(";"):
-            if part.startswith("unix:"):
-                for kv in part[5:].split(","):
-                    if kv.startswith("path="):
-                        return Path(kv[5:])
-    if host_socket.exists():
-        return host_socket
-    return default_socket
-
-
-def configure_lxc_dbus_env(
-    *,
-    platform_name: str | None = None,
-    euid: int | None = None,
-    uid_map_path: Path = _PROC_UID_MAP,
-    host_socket: Path = _HOST_DBUS_SOCKET,
-) -> dict[str, str]:
-    """Auto-configure DBUS_SYSTEM_BUS_ADDRESS and BLEAK_DBUS_AUTH_UID inside Linux LXCs."""
-    applied: dict[str, str] = {}
-    if (platform_name or sys.platform) != "linux":
-        return applied
-
-    if "DBUS_SYSTEM_BUS_ADDRESS" not in os.environ and host_socket.exists():
-        addr = f"unix:path={host_socket}"
-        os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = addr
-        applied["DBUS_SYSTEM_BUS_ADDRESS"] = addr
-
-    if "BLEAK_DBUS_AUTH_UID" not in os.environ and uid_map_path.is_file():
-        current_euid = os.geteuid() if euid is None else euid
-        try:
-            host_uid = resolve_host_uid(current_euid, uid_map_path.read_text(encoding="utf-8"))
-        except OSError:
-            host_uid = current_euid
-        if host_uid != current_euid:
-            os.environ["BLEAK_DBUS_AUTH_UID"] = str(host_uid)
-            applied["BLEAK_DBUS_AUTH_UID"] = str(host_uid)
-
-    return applied
-
-
-def inspect_ble_environment(
-    *,
-    platform_name: str | None = None,
-    euid: int | None = None,
-    uid_map_path: Path = _PROC_UID_MAP,
-    host_socket: Path = _HOST_DBUS_SOCKET,
-    default_socket: Path = _DEFAULT_DBUS_SOCKET,
-    sys_bluetooth: Path = _SYS_BLUETOOTH,
-    configure_env: bool = True,
-) -> dict[str, Any]:
-    """Inspect D-Bus socket, user-namespace UID mapping, and visible BLE controllers."""
-    plat = platform_name or sys.platform
-    if plat.startswith("freebsd"):
-        return inspect_freebsd_usb_environment(adapter=os.getenv("DIEENGS_BLE_ADAPTER"))
-    if plat != "linux":
-        return {
-            "platform": plat,
-            "backend": "bleak",
-            "dbus_ready": True,
-            "adapter_present": True,
-            "dbus_socket": None,
-            "unprivileged_lxc": False,
-            "host_uid": None,
-            "bleak_dbus_auth_uid": os.getenv("BLEAK_DBUS_AUTH_UID"),
-            "controllers": [],
-        }
-
-    if configure_env:
-        configure_lxc_dbus_env(
-            platform_name=plat,
-            euid=euid,
-            uid_map_path=uid_map_path,
-            host_socket=host_socket,
-        )
-    socket_path = _extract_dbus_socket_path(
-        os.getenv("DBUS_SYSTEM_BUS_ADDRESS"),
-        host_socket=host_socket,
-        default_socket=default_socket,
-    )
-    current_euid = os.geteuid() if euid is None else euid
-    host_uid = current_euid
-    if uid_map_path.is_file():
-        try:
-            host_uid = resolve_host_uid(current_euid, uid_map_path.read_text(encoding="utf-8"))
-        except OSError:
-            host_uid = current_euid
-
-    controllers: list[str] = []
-    if sys_bluetooth.is_dir():
-        controllers = sorted(p.name for p in sys_bluetooth.iterdir() if p.name.startswith("hci"))
-    uses_host_dbus = socket_path == host_socket
-    adapter_present = socket_path.exists() and (uses_host_dbus or not sys_bluetooth.is_dir() or bool(controllers))
-
-    return {
-        "platform": plat,
-        "dbus_ready": socket_path.exists(),
-        "adapter_present": adapter_present,
-        "dbus_socket": str(socket_path),
-        "unprivileged_lxc": host_uid != current_euid,
-        "host_uid": host_uid,
-        "bleak_dbus_auth_uid": os.getenv("BLEAK_DBUS_AUTH_UID"),
-        "controllers": controllers,
-    }
-
-
-@dataclass(frozen=True)
-class BleExecutionOptions:
-    """Per-command BLE transport overrides."""
-
-    adapter: str | None = None
-    connect_timeout: float | None = None
-    retries: int | None = None
-
-
-@dataclass(frozen=True)
-class GattWriteStep:
-    """Single GATT write executed inside a serialized BLE connection."""
-
-    characteristic_uuid: str
-    payload: bytes
-    response: bool = False
-    delay_before: float = 0.0
-    delay_after: float = 0.0
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "characteristic_uuid", normalize_uuid(self.characteristic_uuid))
-        if not self.payload:
-            raise ValueError("GattWriteStep payload must not be empty.")
-
-    @property
-    def payload_hex(self) -> str:
-        return self.payload.hex()
-
-
-@dataclass(frozen=True)
-class BleExecutionResult:
-    mac: str
-    steps_executed: int
-    attempts: int
-    duration_ms: float
-    payloads_hex: list[str]
-    warm_hit: bool = False
 
 
 @dataclass
@@ -295,23 +75,6 @@ class _WarmLink:
 
 _BLEAK_DEVICE_CACHE_TTL_S = 60.0
 _BLEAK_DEVICE_CACHE_MAX = 256
-
-
-@dataclass(frozen=True)
-class DiscoveredDevice:
-    mac: str
-    name: str | None
-    rssi: int | None
-    service_uuids: list[str]
-    manufacturer_ids: list[int]
-    service_data: dict[str, str] = field(default_factory=dict)
-    manufacturer_data: dict[int, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class BleScanResult:
-    devices: list[DiscoveredDevice]
-    duration_ms: float
 
 
 @dataclass(order=True)
@@ -524,6 +287,18 @@ class BLEManager:
         ts, result = self._last_scan
         return result, max(0.0, round(time.monotonic() - ts, 2))
 
+    def get_last_discovered(self, mac: str) -> tuple[DiscoveredDevice, float] | None:
+        """Return the last scanned DiscoveredDevice and age in seconds for mac."""
+        if self._last_scan is None:
+            return None
+        target = normalize_mac(mac)
+        ts, result = self._last_scan
+        age_s = max(0.0, round(time.monotonic() - ts, 2))
+        for dev in result.devices:
+            if dev.mac.upper() == target:
+                return dev, age_s
+        return None
+
     def stats(self) -> dict[str, Any]:
         """Return live BLE connection-pool and latency telemetry."""
         # Prune any links whose peripheral dropped asynchronously while idle
@@ -701,12 +476,14 @@ class BLEManager:
             services_out: list[dict[str, Any]] = []
             writable_chars: list[dict[str, Any]] = []
             notify_chars: list[dict[str, Any]] = []
+            readable_chars: list[dict[str, Any]] = []
             for svc in getattr(client, "services", []) or []:
                 chars_out: list[dict[str, Any]] = []
                 for ch in getattr(svc, "characteristics", []) or []:
                     props = sorted(str(p) for p in (getattr(ch, "properties", []) or []))
                     writable = "write" in props or "write-without-response" in props
                     notifiable = "notify" in props or "indicate" in props
+                    readable = "read" in props
                     char_info = {
                         "uuid": str(ch.uuid),
                         "service_uuid": str(svc.uuid),
@@ -714,12 +491,15 @@ class BLEManager:
                         "properties": props,
                         "writable": writable,
                         "notifiable": notifiable,
+                        "readable": readable,
                         "write_with_response": "write" in props and "write-without-response" not in props,
                     }
                     if writable:
                         writable_chars.append(char_info)
                     if notifiable:
                         notify_chars.append(char_info)
+                    if readable:
+                        readable_chars.append(char_info)
                     chars_out.append(char_info)
                 services_out.append(
                     {
@@ -734,8 +514,10 @@ class BLEManager:
                 "services": services_out,
                 "writable_characteristics": writable_chars,
                 "notify_characteristics": notify_chars,
+                "readable_characteristics": readable_chars,
                 "writable_count": len(writable_chars),
                 "notify_count": len(notify_chars),
+                "readable_count": len(readable_chars),
                 "attempts": attempt,
                 "duration_ms": duration_ms,
             }
@@ -784,6 +566,119 @@ class BLEManager:
             is_write=True,
             runner=lambda: self._execute_with_retries(
                 normalized_mac, _read, options, target_uuids={battery_uuid}
+            ),
+        )
+
+    async def read_characteristic(
+        self,
+        mac: str,
+        characteristic_uuid: str,
+        *,
+        options: BleExecutionOptions | None = None,
+    ) -> dict[str, Any]:
+        """Read a single GATT characteristic and return hex + common decoded interpretations."""
+        normalized_mac = normalize_mac(mac)
+        char_uuid = normalize_uuid(characteristic_uuid)
+
+        async def _read(client: Any, attempt: int, started: float) -> dict[str, Any]:
+            raw = bytes(
+                await asyncio.wait_for(
+                    client.read_gatt_char(char_uuid),
+                    timeout=self.write_timeout,
+                )
+            )
+            utf8_val: str | None = None
+            if len(raw) >= 2:
+                try:
+                    decoded = raw.decode("utf-8").strip("\x00")
+                    if decoded and all(ch.isprintable() or ch in "\t\n\r" for ch in decoded):
+                        utf8_val = decoded
+                except UnicodeDecodeError:
+                    utf8_val = None
+            duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
+            return {
+                "mac": normalized_mac,
+                "characteristic_uuid": char_uuid,
+                "payload_hex": raw.hex(),
+                "length": len(raw),
+                "utf8": utf8_val,
+                "uint8": raw[0] if len(raw) == 1 else None,
+                "uint16_le": struct.unpack_from("<H", raw, 0)[0] if len(raw) == 2 else None,
+                "attempts": attempt,
+                "duration_ms": duration_ms,
+            }
+
+        return await self._enqueue(
+            priority=0,
+            is_write=True,
+            runner=lambda: self._execute_with_retries(
+                normalized_mac, _read, options, target_uuids={char_uuid}
+            ),
+        )
+
+    async def read_sig_status(
+        self,
+        mac: str,
+        *,
+        options: BleExecutionOptions | None = None,
+    ) -> dict[str, Any]:
+        """Read standard Bluetooth SIG GATT status characteristics (Battery, Env Sensing, Info)."""
+        normalized_mac = normalize_mac(mac)
+        sig_chars = {
+            "battery": normalize_uuid("2a19"),
+            "device_name": normalize_uuid("2a00"),
+            "manufacturer": normalize_uuid("2a29"),
+            "temperature": normalize_uuid("2a6e"),
+            "humidity": normalize_uuid("2a6f"),
+            "pressure": normalize_uuid("2a6d"),
+        }
+
+        async def _read_sig(client: Any, attempt: int, started: float) -> dict[str, Any]:
+            readings: dict[str, Any] = {}
+            for key, char_uuid in sig_chars.items():
+                try:
+                    raw = bytes(
+                        await asyncio.wait_for(
+                            client.read_gatt_char(char_uuid),
+                            timeout=min(self.write_timeout, 3.0),
+                        )
+                    )
+                except (BleakError, KeyError, RuntimeError, OSError, TimeoutError, asyncio.TimeoutError):
+                    continue
+                if not raw:
+                    continue
+                if key == "battery" and 0 <= raw[0] <= 100:
+                    readings["battery_pct"] = int(raw[0])
+                elif key == "device_name":
+                    text = raw.decode("utf-8", errors="ignore").strip("\x00").strip()
+                    if text:
+                        readings["device_name"] = text
+                elif key == "manufacturer":
+                    text = raw.decode("utf-8", errors="ignore").strip("\x00").strip()
+                    if text:
+                        readings["manufacturer"] = text
+                elif key == "temperature" and len(raw) >= 2:
+                    readings["temperature_c"] = round(struct.unpack_from("<h", raw, 0)[0] * 0.01, 2)
+                elif key == "humidity" and len(raw) >= 2:
+                    hum = round(struct.unpack_from("<H", raw, 0)[0] * 0.01, 1)
+                    if 0 <= hum <= 100:
+                        readings["humidity_pct"] = hum
+                elif key == "pressure" and len(raw) >= 4:
+                    readings["pressure_hpa"] = round(struct.unpack_from("<I", raw, 0)[0] / 1000.0, 1)
+            duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
+            return {
+                "mac": normalized_mac,
+                "readings": readings,
+                "battery_pct": readings.get("battery_pct"),
+                "attempts": attempt,
+                "duration_ms": duration_ms,
+            }
+
+        return await self._enqueue(
+            priority=0,
+            is_write=True,
+            runner=lambda: self._execute_with_retries(
+                normalized_mac, _read_sig, options, target_uuids=set(sig_chars.values())
             ),
         )
 

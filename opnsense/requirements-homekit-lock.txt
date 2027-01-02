@@ -1,0 +1,10 @@
+# Pinned optional HomeKit-over-BLE (HAP-BLE) packages for OPNsense.
+# Installed with `--no-deps --no-build-isolation` when FreeBSD orjson + cryptography are present.
+bleak==3.1.0
+bleak-retry-connector==4.7.1
+aiocoap==0.4.17
+aiohappyeyeballs==2.7.1
+async-interrupt==1.2.2
+chacha20poly1305==0.0.3
+chacha20poly1305-reuseable==0.13.2
+aiohomekit==4.0.1

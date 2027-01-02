@@ -1,0 +1,48 @@
+id: lotus_lantern_led
+name: LotusLantern / MELK BLE LED Strip
+vendor: LotusLantern
+model: MELK-OA / QHM / Generic RGB Strip
+description: Controls common LotusLantern / MELK BLE RGB LED strips on service 0xFFF0.
+characteristic_uuid: "0000fff3-0000-1000-8000-00805f9b34fb"
+response: false
+match:
+  name_prefixes:
+    - "MELK-"
+    - "QHM-"
+    - "Lotus"
+    - "BJ_LED"
+commands:
+  on:
+    description: Turn LED strip on
+    payload_hex: "7e0004f00001ff00ef"
+  off:
+    description: Turn LED strip off
+    payload_hex: "7e0004000000ff00ef"
+  brightness:
+    description: Set brightness (0-100%)
+    template_hex: "7e0001{brightness:02x}00000000ef"
+    params:
+      brightness:
+        type: int
+        min: 0
+        max: 100
+        default: 80
+  color:
+    description: Set solid RGB color
+    template_hex: "7e000503{r:02x}{g:02x}{b:02x}00ef"
+    params:
+      r:
+        type: int
+        min: 0
+        max: 255
+        default: 255
+      g:
+        type: int
+        min: 0
+        max: 255
+        default: 180
+      b:
+        type: int
+        min: 0
+        max: 255
+        default: 120

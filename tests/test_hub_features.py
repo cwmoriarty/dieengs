@@ -35,7 +35,7 @@ def test_passive_sensor_decoders_switchbot_bthome_ruuvi_and_atc() -> None:
     sb_res = decode_passive_readings(sb_meter)
     assert sb_res == {"battery_pct": 91, "temperature_c": 22.4, "humidity_pct": 48}
 
-    # BTHome v2 with intermediate illuminance (0x05) & voltage (0x0c) skipped before temp/humidity
+    # BTHome v2 with battery (0x01), illuminance (0x05), voltage (0x0c), temperature (0x02), humidity (0x03)
     bthome = DiscoveredDevice(
         mac="AA:BB:CC:00:00:02",
         name="ShellyBLU",
@@ -46,6 +46,8 @@ def test_passive_sensor_decoders_switchbot_bthome_ruuvi_and_atc() -> None:
     )
     assert decode_passive_readings(bthome) == {
         "battery_pct": 85,
+        "illuminance_lux": 33510.6,
+        "voltage_v": 3.0,
         "temperature_c": 23.5,
         "humidity_pct": 50.2,
     }

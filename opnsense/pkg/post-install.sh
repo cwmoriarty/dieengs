@@ -175,38 +175,49 @@ for pkg in ('pydantic', 'pydantic-core', 'PyYAML', 'cryptography', 'cffi', 'orjs
 open('${CONSTRAINTS_FILE}', 'w', encoding='utf-8').write('\n'.join(lines) + ('\n' if lines else ''))
 "
 
-log "Installing DieEngs pure-Python runtime and Bumble BLE stack..."
-"${VENV_PY}" -m pip install --quiet --disable-pip-version-check --only-binary=:all: -c "${CONSTRAINTS_FILE}" \
-    "setuptools>=68.0,<82.0" \
-    "typing-extensions>=4.12.0,<5.0" \
-    "annotated-types>=0.6.0,<1.0" \
-    "fastapi>=0.115.0,<1.0" \
-    "uvicorn>=0.32.0,<1.0" \
-    "aiomqtt>=2.3.0,<3.0" \
-    "segno>=1.6.1,<2.0" \
-    "ifaddr>=0.2.0,<1.0" \
-    "click>=8.1.3,<9.0" \
-    "platformdirs>=3.10.0,<5.0" \
-    "prompt-toolkit>=3.0.16,<4.0" \
-    "pyee>=13.0.0,<15.0" \
-    "websockets>=14.0,<17.0" \
-    "pyserial>=3.5,<4.0" \
-    "pyserial-asyncio>=0.5,<1.0" \
-    "libusb1>=3.0.0,<4.0" \
-    "pyusb>=1.2.1,<2.0"
-
-"${VENV_PY}" -m pip install --quiet --disable-pip-version-check --only-binary=:all: --no-deps "bumble>=0.0.210,<1.0"
+log "Installing DieEngs pinned pure-Python runtime and Bumble BLE stack..."
+LOCK_CORE="${APP_DIR}/opnsense/requirements-lock.txt"
+LOCK_HK="${APP_DIR}/opnsense/requirements-homekit-lock.txt"
+if [ -f "${LOCK_CORE}" ]; then
+    "${VENV_PY}" -m pip install --quiet --disable-pip-version-check \
+        --no-deps --only-binary=:all: -r "${LOCK_CORE}"
+else
+    "${VENV_PY}" -m pip install --quiet --disable-pip-version-check --only-binary=:all: -c "${CONSTRAINTS_FILE}" \
+        "setuptools>=68.0,<82.0" \
+        "typing-extensions>=4.12.0,<5.0" \
+        "annotated-types>=0.6.0,<1.0" \
+        "fastapi>=0.115.0,<1.0" \
+        "uvicorn>=0.32.0,<1.0" \
+        "aiomqtt>=2.3.0,<3.0" \
+        "segno>=1.6.1,<2.0" \
+        "ifaddr>=0.2.0,<1.0" \
+        "click>=8.1.3,<9.0" \
+        "platformdirs>=3.10.0,<5.0" \
+        "prompt-toolkit>=3.0.16,<4.0" \
+        "pyee>=13.0.0,<15.0" \
+        "websockets>=14.0,<17.0" \
+        "pyserial>=3.5,<4.0" \
+        "pyserial-asyncio>=0.5,<1.0" \
+        "libusb1>=3.0.0,<4.0" \
+        "pyusb>=1.2.1,<2.0"
+    "${VENV_PY}" -m pip install --quiet --disable-pip-version-check --only-binary=:all: --no-deps "bumble>=0.0.210,<1.0"
+fi
 
 if "${VENV_PY}" -c 'import orjson, cryptography' >/dev/null 2>&1; then
-    "${VENV_PY}" -m pip install --quiet --disable-pip-version-check -c "${CONSTRAINTS_FILE}" --no-deps --no-build-isolation \
-        "bleak>=0.22.0,<4.0" \
-        "bleak-retry-connector>=4.0.0,<6.0" \
-        "aiocoap>=0.4.5,<1.0" \
-        "aiohappyeyeballs>=2.3.0,<3.0" \
-        "async-interrupt>=1.1.1,<2.0" \
-        "chacha20poly1305>=0.0.3,<0.0.4" \
-        "chacha20poly1305-reuseable>=0.12.1,<1.0" \
-        "aiohomekit>=3.2.0,<5.0" >/dev/null 2>&1 || true
+    if [ -f "${LOCK_HK}" ]; then
+        "${VENV_PY}" -m pip install --quiet --disable-pip-version-check \
+            --no-deps --no-build-isolation -r "${LOCK_HK}" >/dev/null 2>&1 || true
+    else
+        "${VENV_PY}" -m pip install --quiet --disable-pip-version-check -c "${CONSTRAINTS_FILE}" --no-deps --no-build-isolation \
+            "bleak>=0.22.0,<4.0" \
+            "bleak-retry-connector>=4.0.0,<6.0" \
+            "aiocoap>=0.4.5,<1.0" \
+            "aiohappyeyeballs>=2.3.0,<3.0" \
+            "async-interrupt>=1.1.1,<2.0" \
+            "chacha20poly1305>=0.0.3,<0.0.4" \
+            "chacha20poly1305-reuseable>=0.12.1,<1.0" \
+            "aiohomekit>=3.2.0,<5.0" >/dev/null 2>&1 || true
+    fi
 fi
 
 "${VENV_PY}" -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation "${APP_DIR}"

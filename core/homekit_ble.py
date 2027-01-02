@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import colorsys
 import errno
 import json
 import logging
@@ -23,9 +24,25 @@ from core.ble_manager import (
 
 logger = logging.getLogger(__name__)
 
+# Standard Apple HomeKit Accessory Protocol (HAP) Characteristic UUIDs
 LOCK_CURRENT_STATE_UUID = "0000001d-0000-1000-8000-0026bb765291"
 LOCK_TARGET_STATE_UUID = "0000001e-0000-1000-8000-0026bb765291"
 BATTERY_LEVEL_UUID = "00000068-0000-1000-8000-0026bb765291"
+ON_UUID = "00000025-0000-1000-8000-0026bb765291"
+BRIGHTNESS_UUID = "00000008-0000-1000-8000-0026bb765291"
+HUE_UUID = "00000013-0000-1000-8000-0026bb765291"
+SATURATION_UUID = "0000002f-0000-1000-8000-0026bb765291"
+COLOR_TEMP_UUID = "000000ce-0000-1000-8000-0026bb765291"
+OUTLET_IN_USE_UUID = "00000026-0000-1000-8000-0026bb765291"
+CURRENT_POSITION_UUID = "0000006d-0000-1000-8000-0026bb765291"
+TARGET_POSITION_UUID = "0000007c-0000-1000-8000-0026bb765291"
+CURRENT_TEMP_UUID = "00000011-0000-1000-8000-0026bb765291"
+TARGET_TEMP_UUID = "00000035-0000-1000-8000-0026bb765291"
+CURRENT_HUMIDITY_UUID = "00000010-0000-1000-8000-0026bb765291"
+TARGET_HEATING_COOLING_UUID = "00000033-0000-1000-8000-0026bb765291"
+CONTACT_SENSOR_UUID = "0000006a-0000-1000-8000-0026bb765291"
+MOTION_DETECTED_UUID = "00000022-0000-1000-8000-0026bb765291"
+IDENTIFY_UUID = "00000014-0000-1000-8000-0026bb765291"
 
 _LOCK_STATE_LABELS = {
     0: "unlocked",
@@ -535,6 +552,190 @@ class HomeKitBLEBridge:
         result = await self._with_pairing(ble_manager, normalized_mac, _action, timeout=timeout)
         result["duration_ms"] = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
         return result
+
+    async def get_accessory_status(
+        self,
+        ble_manager: BLEManager,
+        mac: str,
+        *,
+        timeout: float = 12.0,
+    ) -> dict[str, Any]:
+        """Read live state and supported commands for any paired HAP-BLE accessory."""
+        normalized_mac = normalize_mac(mac)
+        started = time.perf_counter()
+
+        async def _action(pairing: Any, char_map: dict[str, tuple[int, int]]) -> dict[str, Any]:
+            readable_defs = [
+                ("lock_current", LOCK_CURRENT_STATE_UUID),
+                ("lock_target", LOCK_TARGET_STATE_UUID),
+                ("on", ON_UUID),
+                ("brightness", BRIGHTNESS_UUID),
+                ("hue", HUE_UUID),
+                ("saturation", SATURATION_UUID),
+                ("color_temp_mired", COLOR_TEMP_UUID),
+                ("outlet_in_use", OUTLET_IN_USE_UUID),
+                ("position", CURRENT_POSITION_UUID),
+                ("target_position", TARGET_POSITION_UUID),
+                ("temperature_c", CURRENT_TEMP_UUID),
+                ("target_temperature_c", TARGET_TEMP_UUID),
+                ("humidity_pct", CURRENT_HUMIDITY_UUID),
+                ("contact_state", CONTACT_SENSOR_UUID),
+                ("motion", MOTION_DETECTED_UUID),
+                ("battery_pct", BATTERY_LEVEL_UUID),
+            ]
+            keys_to_read: list[tuple[int, int]] = []
+            present: dict[str, tuple[int, int]] = {}
+            for label, cuuid in readable_defs:
+                k = char_map.get(cuuid)
+                if k is not None:
+                    present[label] = k
+                    if k not in keys_to_read:
+                        keys_to_read.append(k)
+
+            capabilities: list[str] = []
+            if LOCK_TARGET_STATE_UUID in char_map:
+                capabilities.extend(["lock", "unlock"])
+            if ON_UUID in char_map:
+                capabilities.extend(["on", "off"])
+            if BRIGHTNESS_UUID in char_map:
+                capabilities.append("brightness")
+            if HUE_UUID in char_map and SATURATION_UUID in char_map:
+                capabilities.append("color")
+            if COLOR_TEMP_UUID in char_map:
+                capabilities.append("color_temp")
+            if TARGET_POSITION_UUID in char_map:
+                capabilities.append("position")
+            if TARGET_TEMP_UUID in char_map:
+                capabilities.append("temperature")
+            if IDENTIFY_UUID in char_map:
+                capabilities.append("identify")
+
+            raw_vals = await pairing.get_characteristics(keys_to_read) if keys_to_read else {}
+            readings: dict[str, Any] = {}
+            for label, key in present.items():
+                val = _read_char_value(raw_vals, key)
+                if val is None:
+                    continue
+                if label == "lock_current":
+                    readings["lock_state"] = _LOCK_STATE_LABELS.get(int(val), "unknown")
+                elif label == "lock_target":
+                    readings["target_lock_state"] = _LOCK_STATE_LABELS.get(int(val), "unknown")
+                elif label == "contact_state":
+                    readings["door_open"] = bool(int(val))
+                elif label in {"on", "outlet_in_use", "motion"}:
+                    readings[label] = bool(val)
+                elif label in {"temperature_c", "target_temperature_c", "humidity_pct"}:
+                    readings[label] = round(float(val), 1)
+                else:
+                    readings[label] = int(val)
+
+            return {
+                "mac": normalized_mac,
+                "capabilities": capabilities,
+                "readings": readings,
+                "state": readings.get("lock_state") or ("on" if readings.get("on") else ("off" if "on" in readings else "ready")),
+                "battery_pct": readings.get("battery_pct"),
+            }
+
+        result = await self._with_pairing(ble_manager, normalized_mac, _action, timeout=timeout)
+        result["duration_ms"] = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
+        return result
+
+    async def execute_command(
+        self,
+        ble_manager: BLEManager,
+        mac: str,
+        command: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float = 12.0,
+    ) -> BleExecutionResult:
+        """Execute a universal HAP-BLE command (lights, switches, plugs, locks, blinds, climate)."""
+        normalized_mac = normalize_mac(mac)
+        args = dict(params or {})
+        started = time.perf_counter()
+        written_hex: list[str] = []
+
+        async def _action(pairing: Any, char_map: dict[str, tuple[int, int]]) -> None:
+            writes: list[tuple[int, int, Any]] = []
+
+            def _require_char(cuuid: str, label: str) -> tuple[int, int]:
+                key = char_map.get(cuuid)
+                if key is None:
+                    raise HomeKitBLEError(
+                        f"HomeKit accessory {normalized_mac} does not support '{label}'."
+                    )
+                return key
+
+            if command in {"lock", "unlock"}:
+                aid, iid = _require_char(LOCK_TARGET_STATE_UUID, command)
+                val = 1 if command == "lock" else 0
+                writes.append((aid, iid, val))
+                written_hex.append(f"{val:02x}")
+            elif command in {"on", "off"}:
+                aid, iid = _require_char(ON_UUID, command)
+                val = 1 if command == "on" else 0
+                writes.append((aid, iid, val))
+                written_hex.append(f"{val:02x}")
+            elif command == "brightness":
+                aid, iid = _require_char(BRIGHTNESS_UUID, "brightness")
+                level = max(0, min(100, int(args.get("brightness", 80))))
+                if ON_UUID in char_map and level > 0:
+                    on_aid, on_iid = char_map[ON_UUID]
+                    writes.append((on_aid, on_iid, 1))
+                writes.append((aid, iid, level))
+                written_hex.append(f"{level:02x}")
+            elif command == "color":
+                h_aid, h_iid = _require_char(HUE_UUID, "color (hue)")
+                s_aid, s_iid = _require_char(SATURATION_UUID, "color (saturation)")
+                r = max(0, min(255, int(args.get("r", 255))))
+                g = max(0, min(255, int(args.get("g", 180))))
+                b = max(0, min(255, int(args.get("b", 120))))
+                h, s, _ = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+                if ON_UUID in char_map:
+                    on_aid, on_iid = char_map[ON_UUID]
+                    writes.append((on_aid, on_iid, 1))
+                writes.append((h_aid, h_iid, round(h * 360.0, 1)))
+                writes.append((s_aid, s_iid, round(s * 100.0, 1)))
+                written_hex.append(f"{r:02x}{g:02x}{b:02x}")
+            elif command == "color_temp":
+                aid, iid = _require_char(COLOR_TEMP_UUID, "color_temp")
+                kelvin = max(2000, min(6500, int(args.get("kelvin", 3000))))
+                mired = max(50, min(400, round(1_000_000 / kelvin)))
+                writes.append((aid, iid, mired))
+                written_hex.append(f"{mired:04x}")
+            elif command == "position":
+                aid, iid = _require_char(TARGET_POSITION_UUID, "position")
+                pos = max(0, min(100, int(args.get("position", 50))))
+                writes.append((aid, iid, pos))
+                written_hex.append(f"{pos:02x}")
+            elif command == "temperature":
+                aid, iid = _require_char(TARGET_TEMP_UUID, "temperature")
+                temp = max(10.0, min(38.0, round(float(args.get("temperature_c", 21.0)), 1)))
+                writes.append((aid, iid, temp))
+                written_hex.append(f"{int(round(temp * 10)):04x}")
+            elif command == "identify":
+                aid, iid = _require_char(IDENTIFY_UUID, "identify")
+                writes.append((aid, iid, 1))
+                written_hex.append("01")
+            else:
+                raise HomeKitBLEError(f"Unsupported HomeKit BLE command '{command}'.")
+
+            errors = await pairing.put_characteristics(writes)
+            if isinstance(errors, dict) and errors:
+                raise HomeKitBLEError(
+                    f"HomeKit accessory {normalized_mac} rejected '{command}': {errors}"
+                )
+
+        await self._with_pairing(ble_manager, normalized_mac, _action, timeout=timeout)
+        duration_ms = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
+        return BleExecutionResult(
+            mac=normalized_mac,
+            steps_executed=max(1, len(written_hex)),
+            attempts=1,
+            duration_ms=duration_ms,
+            payloads_hex=written_hex or ["00"],
+        )
 
     async def unpair_accessory(
         self,

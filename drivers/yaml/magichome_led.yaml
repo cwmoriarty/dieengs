@@ -1,0 +1,51 @@
+id: magichome_led
+name: MagicHome / Zengge BLE LED
+vendor: MagicHome / Zengge
+model: LEDBlue / LEDBLE / Flux RGBW
+description: Controls MagicHome, Zengge, and Flux BLE RGBW light strips and bulbs.
+characteristic_uuid: "0000ffe9-0000-1000-8000-00805f9b34fb"
+response: false
+match:
+  name_prefixes:
+    - "LEDBlue"
+    - "LEDBLE"
+    - "MagicHome"
+    - "Zengge"
+    - "Flux"
+  service_uuids:
+    - "ffe5"
+commands:
+  on:
+    description: Turn LED controller on
+    payload_hex: "cc2333"
+  off:
+    description: Turn LED controller off
+    payload_hex: "cc2433"
+  color:
+    description: Set solid RGB color
+    template_hex: "56{r:02x}{g:02x}{b:02x}00f0aa"
+    params:
+      r:
+        type: int
+        min: 0
+        max: 255
+        default: 255
+      g:
+        type: int
+        min: 0
+        max: 255
+        default: 180
+      b:
+        type: int
+        min: 0
+        max: 255
+        default: 120
+  warm_white:
+    description: Set warm white channel brightness (0-255)
+    template_hex: "56000000{level:02x}0faa"
+    params:
+      level:
+        type: int
+        min: 0
+        max: 255
+        default: 220

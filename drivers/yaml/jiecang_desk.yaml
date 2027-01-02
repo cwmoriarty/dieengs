@@ -1,0 +1,37 @@
+id: jiecang_desk
+name: Jiecang / Uplift / Jarvis Standing Desk
+vendor: Jiecang
+model: JCB35N / Uplift / Jarvis / Desky BLE Dongle
+description: Controls Jiecang-based standing desks (Uplift, Fully Jarvis, Desky) over BLE service 0xFE60.
+characteristic_uuid: "0000fe61-0000-1000-8000-00805f9b34fb"
+response: false
+match:
+  name_prefixes:
+    - "Jiecang"
+    - "UPLIFT"
+    - "Desky"
+    - "BLE-Logicdata"
+  service_uuids:
+    - "fe60"
+commands:
+  up:
+    description: Move desk up
+    payload_hex: "f1f10100017e"
+  down:
+    description: Move desk down
+    payload_hex: "f1f10200027e"
+  stop:
+    description: Stop desk movement
+    payload_hex: "f1f12b002b7e"
+  preset_1:
+    description: Move to memory preset 1
+    payload_hex: "f1f10500057e"
+  preset_2:
+    description: Move to memory preset 2
+    payload_hex: "f1f10600067e"
+  preset_3:
+    description: Move to memory preset 3
+    payload_hex: "f1f12700277e"
+  preset_4:
+    description: Move to memory preset 4
+    payload_hex: "f1f12800287e"

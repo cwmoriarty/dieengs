@@ -1,0 +1,29 @@
+# Pinned pure-Python runtime wheels verified on FreeBSD 14/15 (OPNsense 25/26/27).
+# Installed with `--no-deps --only-binary=:all:` alongside FreeBSD compiled binary
+# packages (pydantic2, pydantic-core, pyyaml, cryptography, cffi, pycparser, orjson, zeroconf).
+setuptools==81.0.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+annotated-types==0.8.0
+annotated-doc==0.0.7
+fastapi==0.165.0
+starlette==1.10.0
+anyio==4.16.0
+idna==3.20
+uvicorn==0.54.0
+h11==0.16.0
+click==8.5.1
+aiomqtt==2.5.1
+paho-mqtt==2.2.0
+segno==1.6.6
+ifaddr==0.2.0
+platformdirs==4.14.9
+prompt-toolkit==3.0.53
+wcwidth==0.9.5
+pyee==14.0.0
+websockets==16.1.1
+pyserial==3.5
+pyserial-asyncio==0.6
+libusb1==3.4.0
+pyusb==1.3.1
+bumble==0.0.236

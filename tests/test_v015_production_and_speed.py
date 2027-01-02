@@ -324,7 +324,7 @@ def test_demo_mode_end_to_end_and_bthome_fingerprint(tmp_path: Path, monkeypatch
         scan = client.get("/scan?timeout=5")
         assert scan.status_code == 200
         scan_data = scan.json()
-        assert scan_data["count"] == 8
+        assert scan_data["count"] == 10
         bthome = next(d for d in scan_data["devices"] if d["name"] == "BTHome-Patio")
         assert bthome["fingerprint"]["support"] == "passive"
         assert bthome["readings"]["temperature_c"] == 16.4

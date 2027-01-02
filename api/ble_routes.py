@@ -229,6 +229,11 @@ async def read_device_status(device_name: str, request: Request) -> dict[str, An
                 resolved.entry.mac,
                 timeout=resolved.entry.connect_timeout or 12.0,
             )
+            mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
+            if mqtt_bridge is not None and res.get("capabilities"):
+                await mqtt_bridge.sync_device_discovery(
+                    resolved.name, resolved.entry, resolved.driver.metadata()
+                )
             return {"status": "ok", "device": resolved.name, **res}
         if drv_id == "passive_ble_sensor":
             ble = request.app.state.ble_manager
@@ -237,6 +242,9 @@ async def read_device_status(device_name: str, request: Request) -> dict[str, An
                 await ble.scan(timeout=2.0, adapter=resolved.entry.adapter)
                 hit = ble.get_last_discovered(resolved.entry.mac) if hasattr(ble, "get_last_discovered") else None
             readings = decode_passive_readings(hit[0]) if hit is not None else {}
+            mqtt_bridge = getattr(request.app.state, "mqtt_bridge", None)
+            if mqtt_bridge is not None and readings:
+                await mqtt_bridge.publish_sensor_readings(resolved.entry.mac, readings)
             return {
                 "status": "ok",
                 "device": resolved.name,

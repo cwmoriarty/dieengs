@@ -6,6 +6,7 @@ typing-extensions==4.16.0
 typing-inspection==0.4.5
 annotated-types==0.8.0
 annotated-doc==0.0.7
+opentelemetry-api==1.46.2
 fastapi==0.165.0
 starlette==1.10.0
 anyio==4.16.0
@@ -20,7 +21,7 @@ ifaddr==0.2.0
 platformdirs==4.14.9
 prompt-toolkit==3.0.53
 wcwidth==0.9.5
-pyee==14.0.0
+pyee==13.0.1
 websockets==16.1.1
 pyserial==3.5
 pyserial-asyncio==0.6

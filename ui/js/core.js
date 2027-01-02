@@ -1,5 +1,6 @@
 // Core state, DOM helpers, API client, dialog utilities, and deferred form validation.
 export const hub = {
+  loadCoreData: async () => {},
   refreshDevicesAndDrivers: async () => {},
   refreshAutomations: async () => {},
   refreshWebhooks: async () => {},
@@ -107,7 +108,7 @@ for (const dialog of document.querySelectorAll("dialog")) {
       state.pendingRemoveName = "";
       state.pendingRemoveMac = "";
       state.pendingRemoveIsHomeKit = false;
-      void performRemoveDevice(target, shouldUnpair ? targetMac : "");
+      void hub.performRemoveDevice(target, shouldUnpair ? targetMac : "");
     }
   });
 }
@@ -412,12 +413,20 @@ const buildSignalMeter = (rssi, sigTier) => {
   ]);
 };
 
-// Reset dialog.returnValue on close so Esc/dismissal never leaks stale choices (modern-web-guidance: dialog)
-for (const dlg of document.querySelectorAll("dialog")) {
-  dlg.addEventListener("close", () => {
-    dlg.returnValue = "";
-  });
-}
+export const sampleParamsForCommand = (cmdDesc) => {
+  if (!cmdDesc || !cmdDesc.params) return null;
+  const keys = Object.keys(cmdDesc.params);
+  if (keys.length === 0) return null;
+  const out = {};
+  for (const [k, spec] of Object.entries(cmdDesc.params)) {
+    if (spec.default !== null && spec.default !== undefined) out[k] = spec.default;
+    else if (spec.choices && spec.choices.length) out[k] = spec.choices[0];
+    else if (spec.type === "int" || spec.type === "float") out[k] = spec.min !== null ? spec.min : 50;
+    else if (spec.type === "bool") out[k] = true;
+    else out[k] = "01";
+  }
+  return out;
+};
 
 export const formatReadingsParts = (r = {}) => {
   const parts = [];

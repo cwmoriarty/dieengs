@@ -20,7 +20,7 @@ from core.registry import (
     UnknownDeviceError,
     execute_raw_write,
 )
-from core.sensors import decode_passive_readings
+from core.sensors import decode_passive_readings_with_protocol
 from drivers.base import BaseDriver, DriverError
 from drivers.loader import load_driver_registry
 from drivers.schema import export_json_schema
@@ -104,7 +104,7 @@ async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[
                 devices = DeviceRegistry.load(settings.devices_file, drivers)
                 entry = DeviceEntry(
                     mac=pairing["mac"],
-                    driver="homekit_ble_lock",
+                    driver=args.driver,
                     description=args.description or pairing.get("name") or "",
                 )
                 resolved = devices.save_device(args.name, entry, overwrite=True)
@@ -124,19 +124,27 @@ async def _run_ble_action(settings: Settings, args: argparse.Namespace) -> dict[
                 except DriverError:
                     existing_map = {}
             used_names = set(existing_map.values())
-            enriched = [
-                {
-                    "mac": d.mac,
-                    "name": d.name,
-                    "rssi": d.rssi,
-                    "service_uuids": d.service_uuids,
-                    "readings": decode_passive_readings(d),
-                    "fingerprint": fingerprint_device(
-                        d, drivers, existing_map, used_names=used_names
-                    ),
-                }
-                for d in res.devices
-            ]
+            enriched = []
+            for d in res.devices:
+                readings, sensor_protocol = decode_passive_readings_with_protocol(d)
+                enriched.append(
+                    {
+                        "mac": d.mac,
+                        "name": d.name,
+                        "rssi": d.rssi,
+                        "service_uuids": d.service_uuids,
+                        "readings": readings,
+                        "sensor_protocol": sensor_protocol,
+                        "fingerprint": fingerprint_device(
+                            d,
+                            drivers,
+                            existing_map,
+                            used_names=used_names,
+                            readings=readings,
+                            sensor_protocol=sensor_protocol,
+                        ),
+                    }
+                )
             return {
                 "count": len(enriched),
                 "duration_ms": res.duration_ms,
@@ -197,12 +205,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     hk_p = sub.add_parser(
         "homekit-pair",
-        help="Pair a HomeKit BLE lock (Schlage Sense / Level) using its 8-digit setup code",
+        help="Pair a HomeKit BLE accessory (lock, light, plug, blind, thermostat, sensor) using its 8-digit code",
     )
-    hk_p.add_argument("--mac", required=True, help="Lock BLE MAC address or UUID")
+    hk_p.add_argument("--mac", required=True, help="Accessory BLE MAC address or UUID")
     hk_p.add_argument("--code", required=True, help="8-digit HomeKit setup code (XXX-XX-XXX)")
     hk_p.add_argument("--name", type=str, default=None, help="Optional device slug to save")
-    hk_p.add_argument("--description", type=str, default="", help="Optional room or door label")
+    hk_p.add_argument(
+        "--driver",
+        choices=("homekit_ble_lock", "homekit_ble_accessory"),
+        default="homekit_ble_lock",
+        help="Driver to save the paired accessory under (default: homekit_ble_lock)",
+    )
+    hk_p.add_argument("--description", type=str, default="", help="Optional room or accessory label")
     hk_p.add_argument("--timeout", type=float, default=15.0)
     hk_p.add_argument("--adapter", type=str, default=None)
 

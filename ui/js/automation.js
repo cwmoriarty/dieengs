@@ -4,6 +4,7 @@ import {
   hub,
   openModal,
   plural,
+  sampleParamsForCommand,
   sentenceCase,
   setDialogAlert,
   showBanner,
@@ -156,9 +157,17 @@ const addSceneStepRow = () => {
   const stepNum = sceneStepCounter;
   const list = document.getElementById("scene-steps-list");
   const devNames = Object.keys(state.devices);
-  const devSel = el("select", { "aria-label": `Step ${stepNum} device` });
+  const devSel = el("select", {
+    id: `scene-step-dev-${stepNum}`,
+    name: `step_device_${stepNum}`,
+    "aria-label": `Step ${stepNum} device`,
+  });
   for (const dn of devNames) devSel.append(el("option", { value: dn, textContent: dn }));
-  const cmdSel = el("select", { "aria-label": `Step ${stepNum} command` });
+  const cmdSel = el("select", {
+    id: `scene-step-cmd-${stepNum}`,
+    name: `step_command_${stepNum}`,
+    "aria-label": `Step ${stepNum} command`,
+  });
   const fillCmds = () => {
     cmdSel.replaceChildren();
     const entry = state.devices[devSel.value];
@@ -427,14 +436,14 @@ document.getElementById("backup-import-form").addEventListener("submit", async (
       body: JSON.stringify(payload),
     });
     document.getElementById("backup-dialog").close();
-    await loadCoreData();
+    await hub.loadCoreData();
     const macToName = new Map(
       Object.entries(state.devices).map(([dName, entry]) => [entry.mac.toUpperCase(), dName])
     );
     for (const dev of state.scannedDevices) {
       dev.fingerprint.already_registered = macToName.get(dev.mac.toUpperCase()) || null;
     }
-    renderScanResults();
+    hub.renderScanResults();
     const imp = res.imported || {};
     showBanner(
       `Restored ${plural(imp.devices || 0, "device")}, ${plural(imp.custom_drivers || 0, "custom profile")}, ${plural(imp.scenes || 0, "scene")}, and ${plural(imp.schedules || 0, "schedule")}.`,

@@ -21,15 +21,198 @@ except ImportError:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 
+_HA_SENSOR_FIELDS: dict[str, dict[str, Any]] = {
+    "temperature_c": {
+        "component": "sensor",
+        "label": "Temperature",
+        "device_class": "temperature",
+        "unit": "°C",
+        "state_class": "measurement",
+    },
+    "humidity_pct": {
+        "component": "sensor",
+        "label": "Humidity",
+        "device_class": "humidity",
+        "unit": "%",
+        "state_class": "measurement",
+    },
+    "pressure_hpa": {
+        "component": "sensor",
+        "label": "Pressure",
+        "device_class": "atmospheric_pressure",
+        "unit": "hPa",
+        "state_class": "measurement",
+    },
+    "battery_pct": {
+        "component": "sensor",
+        "label": "Battery",
+        "device_class": "battery",
+        "unit": "%",
+        "state_class": "measurement",
+        "entity_category": "diagnostic",
+    },
+    "co2_ppm": {
+        "component": "sensor",
+        "label": "CO2",
+        "device_class": "carbon_dioxide",
+        "unit": "ppm",
+        "state_class": "measurement",
+    },
+    "illuminance_lux": {
+        "component": "sensor",
+        "label": "Illuminance",
+        "device_class": "illuminance",
+        "unit": "lx",
+        "state_class": "measurement",
+    },
+    "voltage_v": {
+        "component": "sensor",
+        "label": "Voltage",
+        "device_class": "voltage",
+        "unit": "V",
+        "state_class": "measurement",
+    },
+    "moisture_pct": {
+        "component": "sensor",
+        "label": "Moisture",
+        "device_class": "moisture",
+        "unit": "%",
+        "state_class": "measurement",
+    },
+    "rotation_deg": {
+        "component": "sensor",
+        "label": "Rotation",
+        "unit": "°",
+        "state_class": "measurement",
+    },
+    "conductivity_us_cm": {
+        "component": "sensor",
+        "label": "Conductivity",
+        "unit": "µS/cm",
+        "state_class": "measurement",
+    },
+    "button_event": {
+        "component": "sensor",
+        "label": "Button Event",
+    },
+    "door_open": {
+        "component": "binary_sensor",
+        "label": "Door",
+        "device_class": "door",
+    },
+    "window_open": {
+        "component": "binary_sensor",
+        "label": "Window",
+        "device_class": "window",
+    },
+    "motion": {
+        "component": "binary_sensor",
+        "label": "Motion",
+        "device_class": "motion",
+    },
+    "light_detected": {
+        "component": "binary_sensor",
+        "label": "Light",
+        "device_class": "light",
+    },
+}
+
+
+def build_ha_sensor_discovery_messages(
+    prefix: str,
+    ha_prefix: str,
+    *,
+    mac: str,
+    readings_keys: list[str] | set[str],
+    device_name: str | None = None,
+    friendly_name: str | None = None,
+    vendor: str = "BLE Sensor",
+    model: str = "Passive BLE Sensor",
+) -> list[tuple[str, dict[str, Any]]]:
+    """Generate Home Assistant sensor/binary_sensor MQTT discovery configs for passive telemetry."""
+    mac_slug = mac.replace(":", "").lower()
+    entity_slug = device_name or f"sensor_{mac_slug}"
+    friendly = (friendly_name or "").strip() or (
+        device_name.replace("_", " ").title() if device_name else f"BLE Sensor {mac_slug[-4:].upper()}"
+    )
+    state_topic = f"{prefix}/sensors/{mac_slug}"
+    avail_topic = f"{prefix}/status"
+    identifiers = [mac_slug]
+    if device_name:
+        identifiers.insert(0, f"dieengs_{device_name}")
+    device_block = {
+        "identifiers": identifiers,
+        "name": friendly,
+        "manufacturer": vendor,
+        "model": model,
+    }
+    messages: list[tuple[str, dict[str, Any]]] = []
+    for key in sorted(set(readings_keys)):
+        spec = _HA_SENSOR_FIELDS.get(key)
+        if spec is None:
+            continue
+        comp = spec["component"]
+        cfg: dict[str, Any] = {
+            "name": f"{friendly} {spec['label']}",
+            "unique_id": f"dieengs_{entity_slug}_{key}",
+            "state_topic": state_topic,
+            "availability_topic": avail_topic,
+            "device": device_block,
+        }
+        if comp == "binary_sensor":
+            cfg["value_template"] = f"{{{{ 'ON' if value_json.{key} else 'OFF' }}}}"
+            cfg["payload_on"] = "ON"
+            cfg["payload_off"] = "OFF"
+        else:
+            cfg["value_template"] = f"{{{{ value_json.{key} }}}}"
+        if "device_class" in spec:
+            cfg["device_class"] = spec["device_class"]
+        if "unit" in spec:
+            cfg["unit_of_measurement"] = spec["unit"]
+        if "state_class" in spec:
+            cfg["state_class"] = spec["state_class"]
+        if "entity_category" in spec:
+            cfg["entity_category"] = spec["entity_category"]
+        messages.append((f"{ha_prefix}/{comp}/dieengs_{entity_slug}_{key}/config", cfg))
+    return messages
+
+
+def _infer_homekit_accessory_commands(
+    device_name: str,
+    entry: DeviceEntry,
+    all_cmds: set[str],
+    capabilities: list[str] | None,
+) -> set[str]:
+    if capabilities:
+        narrowed = {c for c in capabilities if c in all_cmds}
+        if narrowed:
+            return narrowed
+    hay = f"{device_name} {entry.description}".lower()
+    if any(tok in hay for tok in ("lock", "deadbolt", "schlage", "level")):
+        return {"lock", "unlock"} & all_cmds
+    if any(tok in hay for tok in ("light", "lamp", "bulb", "strip", "led", "nanoleaf")):
+        return {"on", "off", "brightness", "color", "color_temp"} & all_cmds
+    if any(tok in hay for tok in ("blind", "shade", "curtain", "shutter")):
+        return {"position"} & all_cmds
+    if any(tok in hay for tok in ("thermo", "climate", "heater", "hvac")):
+        return {"temperature"} & all_cmds
+    return {"on", "off"} & all_cmds
+
+
 def build_ha_discovery_messages(
     prefix: str,
     ha_prefix: str,
     device_name: str,
     entry: DeviceEntry,
     driver_meta: DriverMetadata,
+    *,
+    capabilities: list[str] | None = None,
+    sensor_readings: dict[str, Any] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """Generate Home Assistant MQTT Discovery payloads for a registered BLE device."""
     cmds = set(driver_meta.commands.keys())
+    if driver_meta.id == "homekit_ble_accessory":
+        cmds = _infer_homekit_accessory_commands(device_name, entry, cmds, capabilities)
     cmd_topic = f"{prefix}/{device_name}/set"
     avail_topic = f"{prefix}/status"
     friendly = entry.description.strip() or device_name.replace("_", " ").title()
@@ -41,17 +224,49 @@ def build_ha_discovery_messages(
     }
 
     messages: list[tuple[str, dict[str, Any]]] = []
-    if {"open", "close"} <= cmds:
+    if driver_meta.id == "passive_ble_sensor":
+        if sensor_readings:
+            messages.extend(
+                build_ha_sensor_discovery_messages(
+                    prefix,
+                    ha_prefix,
+                    mac=entry.mac,
+                    readings_keys=list(sensor_readings.keys()),
+                    device_name=device_name,
+                    friendly_name=friendly,
+                    vendor=driver_meta.vendor,
+                    model=driver_meta.model,
+                )
+            )
+        if "refresh" in cmds:
+            messages.append(
+                (
+                    f"{ha_prefix}/button/dieengs_{device_name}_refresh/config",
+                    {
+                        "name": f"{friendly} Refresh",
+                        "unique_id": f"dieengs_{device_name}_refresh",
+                        "command_topic": cmd_topic,
+                        "payload_press": "refresh",
+                        "availability_topic": avail_topic,
+                        "entity_category": "diagnostic",
+                        "device": device_block,
+                    },
+                )
+            )
+        return messages
+
+    if {"open", "close"} <= cmds or (driver_meta.id == "homekit_ble_accessory" and "position" in cmds and not ({"on", "off"} <= cmds)):
         stop_cmd = "stop" if "stop" in cmds else ("pause" if "pause" in cmds else None)
         cfg: dict[str, Any] = {
             "name": friendly,
             "unique_id": f"dieengs_{device_name}_cover",
-            "command_topic": cmd_topic,
-            "payload_open": "open",
-            "payload_close": "close",
             "availability_topic": avail_topic,
             "device": device_block,
         }
+        if {"open", "close"} <= cmds:
+            cfg["command_topic"] = cmd_topic
+            cfg["payload_open"] = "open"
+            cfg["payload_close"] = "close"
         if stop_cmd:
             cfg["payload_stop"] = stop_cmd
         if "position" in cmds:
@@ -69,6 +284,22 @@ def build_ha_discovery_messages(
             "device": device_block,
         }
         messages.append((f"{ha_prefix}/lock/dieengs_{device_name}/config", cfg))
+    elif "temperature" in cmds and not ({"on", "off"} <= cmds):
+        t_param = driver_meta.commands["temperature"].params.get("temperature_c")
+        cfg = {
+            "name": friendly,
+            "unique_id": f"dieengs_{device_name}_climate",
+            "temperature_command_topic": cmd_topic,
+            "temperature_command_template": '{"command":"temperature","params":{"temperature_c":{{ value }}}}',
+            "temperature_unit": "C",
+            "min_temp": float(t_param.min) if (t_param and t_param.min is not None) else 10.0,
+            "max_temp": float(t_param.max) if (t_param and t_param.max is not None) else 38.0,
+            "temp_step": 0.5,
+            "modes": ["heat"],
+            "availability_topic": avail_topic,
+            "device": device_block,
+        }
+        messages.append((f"{ha_prefix}/climate/dieengs_{device_name}/config", cfg))
     elif {"on", "off"} <= cmds and ("brightness" in cmds or "color" in cmds or "color_temp" in cmds):
         cfg = {
             "name": friendly,
@@ -116,8 +347,24 @@ def build_ha_discovery_messages(
             "device": device_block,
         }
         messages.append((f"{ha_prefix}/switch/dieengs_{device_name}/config", cfg))
+        if driver_meta.id == "bluetooth_sig_gatt":
+            for alert_cmd in ("alert_high", "alert_off"):
+                if alert_cmd in cmds:
+                    messages.append(
+                        (
+                            f"{ha_prefix}/button/dieengs_{device_name}_{alert_cmd}/config",
+                            {
+                                "name": f"{friendly} {alert_cmd.replace('_', ' ').title()}",
+                                "unique_id": f"dieengs_{device_name}_{alert_cmd}",
+                                "command_topic": cmd_topic,
+                                "payload_press": alert_cmd,
+                                "availability_topic": avail_topic,
+                                "device": device_block,
+                            },
+                        )
+                    )
     else:
-        for cmd_name in sorted(driver_meta.commands.keys()):
+        for cmd_name in sorted(cmds):
             if driver_meta.commands[cmd_name].params:
                 continue
             cfg = {
@@ -141,10 +388,13 @@ class MQTTBridge:
         settings: Settings,
         ble_manager: BLEManager,
         device_registry: DeviceRegistry,
+        *,
+        homekit_store: Any | None = None,
     ) -> None:
         self.settings = settings
         self.ble_manager = ble_manager
         self.device_registry = device_registry
+        self.homekit_store = homekit_store
         self.prefix = settings.mqtt_prefix.strip("/") or "dieengs"
         self.ha_prefix = settings.ha_discovery_prefix.strip("/") or "homeassistant"
         self._task: asyncio.Task[None] | None = None
@@ -154,6 +404,7 @@ class MQTTBridge:
         self._connected = False
         self._client: Any | None = None
         self._tls_ctx: ssl.SSLContext | None = None
+        self._published_sensor_discovery: set[tuple[str, str]] = set()
 
     @property
     def connected(self) -> bool:
@@ -185,6 +436,30 @@ class MQTTBridge:
         self._connected = False
         self._client = None
 
+    def _lookup_homekit_capabilities(self, mac: str) -> list[str] | None:
+        if self.homekit_store is None:
+            return None
+        try:
+            rec = self.homekit_store.get_pairing(mac)
+            caps = rec.get("capabilities") if isinstance(rec, dict) else None
+            return list(caps) if isinstance(caps, list) and caps else None
+        except Exception:
+            return None
+
+    def _lookup_cached_readings(self, mac: str) -> dict[str, Any] | None:
+        if not hasattr(self.ble_manager, "get_last_discovered"):
+            return None
+        try:
+            hit = self.ble_manager.get_last_discovered(mac)
+            if hit is None:
+                return None
+            from core.sensors import decode_passive_readings
+
+            readings = decode_passive_readings(hit[0])
+            return readings or None
+        except Exception:
+            return None
+
     async def sync_device_discovery(
         self,
         device_name: str,
@@ -195,13 +470,34 @@ class MQTTBridge:
         client = self._client
         if client is None or not self._connected:
             return
+        caps = (
+            self._lookup_homekit_capabilities(entry.mac)
+            if driver_meta.id == "homekit_ble_accessory"
+            else None
+        )
+        readings = (
+            self._lookup_cached_readings(entry.mac)
+            if driver_meta.id == "passive_ble_sensor"
+            else None
+        )
         for topic, cfg in build_ha_discovery_messages(
-            self.prefix, self.ha_prefix, device_name, entry, driver_meta
+            self.prefix,
+            self.ha_prefix,
+            device_name,
+            entry,
+            driver_meta,
+            capabilities=caps,
+            sensor_readings=readings,
         ):
             try:
                 await client.publish(topic, payload=json.dumps(cfg), qos=1, retain=True)
             except Exception as exc:
                 logger.debug("HA discovery publish skipped for %s: %s", topic, exc)
+        if readings and driver_meta.id == "passive_ble_sensor":
+            mac_slug = entry.mac.replace(":", "").lower()
+            for key in readings:
+                if key in _HA_SENSOR_FIELDS:
+                    self._published_sensor_discovery.add((mac_slug, key))
 
     async def clear_device_discovery(
         self,
@@ -213,20 +509,75 @@ class MQTTBridge:
         client = self._client
         if client is None or not self._connected:
             return
+        caps = (
+            self._lookup_homekit_capabilities(entry.mac)
+            if driver_meta.id == "homekit_ble_accessory"
+            else None
+        )
+        clear_readings = (
+            {k: True for k in _HA_SENSOR_FIELDS}
+            if driver_meta.id == "passive_ble_sensor"
+            else None
+        )
         for topic, _ in build_ha_discovery_messages(
-            self.prefix, self.ha_prefix, device_name, entry, driver_meta
+            self.prefix,
+            self.ha_prefix,
+            device_name,
+            entry,
+            driver_meta,
+            capabilities=caps,
+            sensor_readings=clear_readings,
         ):
             try:
                 await client.publish(topic, payload="", qos=1, retain=True)
             except Exception as exc:
                 logger.debug("HA discovery clear skipped for %s: %s", topic, exc)
+        mac_slug = entry.mac.replace(":", "").lower()
+        self._published_sensor_discovery = {
+            pair for pair in self._published_sensor_discovery if pair[0] != mac_slug
+        }
 
     async def publish_sensor_readings(self, mac: str, readings: dict[str, Any]) -> None:
-        """Publish decoded passive BLE sensor telemetry to MQTT if connected."""
+        """Publish decoded passive BLE sensor telemetry and HA discovery to MQTT if connected."""
         client = self._client
         if client is None or not self._connected or not readings:
             return
         slug = mac.replace(":", "").lower()
+        # Publish HA sensor/binary_sensor discovery configs once per (mac, metric) on connect
+        new_keys = [
+            k for k in readings.keys() if k in _HA_SENSOR_FIELDS and (slug, k) not in self._published_sensor_discovery
+        ]
+        if new_keys:
+            dev_name = self.device_registry.mac_to_name_map().get(mac.upper())
+            friendly: str | None = None
+            vendor = "BLE Sensor"
+            model = "Passive BLE Sensor"
+            if dev_name:
+                try:
+                    resolved = self.device_registry.get(dev_name)
+                    meta = resolved.driver.metadata()
+                    friendly = resolved.entry.description.strip() or None
+                    vendor = meta.vendor
+                    model = meta.model
+                except Exception as exc:
+                    logger.debug("Using generic HA sensor metadata for %s: %s", mac, exc)
+            for topic, cfg in build_ha_sensor_discovery_messages(
+                self.prefix,
+                self.ha_prefix,
+                mac=mac,
+                readings_keys=new_keys,
+                device_name=dev_name,
+                friendly_name=friendly,
+                vendor=vendor,
+                model=model,
+            ):
+                try:
+                    await client.publish(topic, payload=json.dumps(cfg), qos=1, retain=True)
+                except Exception as exc:
+                    logger.debug("HA sensor discovery publish skipped for %s: %s", topic, exc)
+            for k in new_keys:
+                self._published_sensor_discovery.add((slug, k))
+
         try:
             await client.publish(
                 f"{self.prefix}/sensors/{slug}",
@@ -285,6 +636,7 @@ class MQTTBridge:
                 ) as client:
                     self._client = client
                     self._connected = True
+                    self._published_sensor_discovery.clear()
                     backoff = 1.0
                     await client.publish(
                         f"{self.prefix}/status",

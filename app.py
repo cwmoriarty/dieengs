@@ -99,8 +99,10 @@ def create_app(
             max_warm_connections=cfg.ble_max_warm_connections,
             on_stats_change=_emit_stats,
         )
+    homekit_ble = HomeKitBLEBridge(HomeKitPairingStore(cfg.resolved_homekit_pairings_file))
+    set_homekit_bridge(homekit_ble)
     mqtt_bridge = (
-        MQTTBridge(cfg, ble, device_registry)
+        MQTTBridge(cfg, ble, device_registry, homekit_store=homekit_ble.store)
         if (cfg.mqtt_enabled and cfg.mqtt_host)
         else None
     )
@@ -110,8 +112,6 @@ def create_app(
         if cfg.mdns_enabled
         else None
     )
-    homekit_ble = HomeKitBLEBridge(HomeKitPairingStore(cfg.resolved_homekit_pairings_file))
-    set_homekit_bridge(homekit_ble)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -135,7 +135,7 @@ def create_app(
 
     fastapi_app = FastAPI(
         title="DieEngs BLE Bridge",
-        version="0.2.0",
+        version="0.2.1",
         description="Two-way BLE to HTTP and MQTT bridge",
         lifespan=lifespan,
     )

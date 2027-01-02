@@ -193,6 +193,7 @@ class HomeKitPairingStore:
             "device_id": record.get("device_id", ""),
             "name": record.get("name") or "",
             "paired_at": record.get("paired_at") or "",
+            "capabilities": list(record.get("capabilities") or []),
         }
 
     def list_pairings(self) -> list[dict[str, Any]]:
@@ -224,6 +225,18 @@ class HomeKitPairingStore:
             records[normalized] = record
             await asyncio.to_thread(self._write_all_sync, records)
         return self._public_summary(record)
+
+    async def save_capabilities(self, mac: str, capabilities: list[str]) -> None:
+        normalized = normalize_mac(mac)
+        clean_caps = [str(c) for c in capabilities if c]
+        async with self._lock:
+            records = await asyncio.to_thread(self._read_all_sync)
+            if normalized not in records:
+                return
+            if records[normalized].get("capabilities") == clean_caps:
+                return
+            records[normalized]["capabilities"] = clean_caps
+            await asyncio.to_thread(self._write_all_sync, records)
 
     async def delete_pairing(self, mac: str) -> bool:
         normalized = normalize_mac(mac)
@@ -550,6 +563,11 @@ class HomeKitBLEBridge:
             }
 
         result = await self._with_pairing(ble_manager, normalized_mac, _action, timeout=timeout)
+        if result.get("capabilities"):
+            try:
+                await self.store.save_capabilities(normalized_mac, list(result["capabilities"]))
+            except Exception:
+                logger.debug("Skipping HomeKit capability cache update for %s", normalized_mac)
         result["duration_ms"] = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
         return result
 
@@ -638,6 +656,11 @@ class HomeKitBLEBridge:
             }
 
         result = await self._with_pairing(ble_manager, normalized_mac, _action, timeout=timeout)
+        if result.get("capabilities"):
+            try:
+                await self.store.save_capabilities(normalized_mac, list(result["capabilities"]))
+            except Exception:
+                logger.debug("Skipping HomeKit capability cache update for %s", normalized_mac)
         result["duration_ms"] = round((time.perf_counter() - started) * _MS_PER_SECOND, 2)
         return result
 

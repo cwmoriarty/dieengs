@@ -306,8 +306,8 @@ const loadHomeKitPairingsInDialog = async () => {
           await loadHomeKitPairingsInDialog();
           showBanner(
             res && res.remote_unpaired === false
-              ? `Deleted local HomeKit key for ${p.mac} (lock was unreachable over BLE).`
-              : `Unpaired HomeKit lock ${p.mac}.`,
+              ? `Deleted local HomeKit key for ${p.mac} (accessory was unreachable over BLE).`
+              : `Unpaired HomeKit accessory ${p.mac}.`,
             "ok"
           );
         } catch (err) {
@@ -387,7 +387,7 @@ document.getElementById("homekit-pair-form").addEventListener("submit", async (e
     setDialogAlert("hk-dialog-alert", err.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = "Pair and save lock";
+    btn.textContent = "Pair and save";
   }
 });
 

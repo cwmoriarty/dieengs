@@ -194,7 +194,7 @@ else
         "click>=8.1.3,<9.0" \
         "platformdirs>=3.10.0,<5.0" \
         "prompt-toolkit>=3.0.16,<4.0" \
-        "pyee>=13.0.0,<15.0" \
+        "pyee>=13.0.0,<14.0" \
         "websockets>=14.0,<17.0" \
         "pyserial>=3.5,<4.0" \
         "pyserial-asyncio>=0.5,<1.0" \

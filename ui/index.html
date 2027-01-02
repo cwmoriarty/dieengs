@@ -21,7 +21,7 @@
           </svg>
         </div>
         <div class="brand-title">
-          <h1>DieEngs <span class="model-code" id="model-version">BLE-020</span></h1>
+          <h1>DieEngs <span class="model-code" id="model-version">BLE-0.2.1</span></h1>
           <p class="status-line" id="bridge-status">Checking adapter</p>
         </div>
       </div>
@@ -33,6 +33,15 @@
         <button type="button" id="btn-open-hk-pair" class="compact">HomeKit BLE</button>
         <button type="button" id="btn-open-studio" class="compact">GATT studio</button>
         <button type="button" id="btn-scan" class="primary">Scan nearby</button>
+        <button type="button" id="btn-theme-toggle" class="compact theme-toggle" title="Switch to dark mode" aria-label="Switch to dark mode">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -100,6 +109,7 @@
                   type="search"
                   id="scan-filter-input"
                   name="q"
+                  autocomplete="off"
                   autocorrect="off"
                   autocapitalize="none"
                   spellcheck="false"
@@ -117,11 +127,6 @@
     <footer class="foot">
       <span>DieEngs local Bluetooth bridge</span>
       <span id="footer-counts" class="tabular"></span>
-      <div class="theme-switch" role="group" aria-label="Color theme">
-        <button type="button" data-theme-opt="auto" aria-pressed="true">Auto</button>
-        <button type="button" data-theme-opt="light" aria-pressed="false">Light</button>
-        <button type="button" data-theme-opt="dark" aria-pressed="false">Dark</button>
-      </div>
     </footer>
   </div>
 
@@ -142,6 +147,7 @@
           id="setup-desc"
           name="description"
           maxlength="120"
+          autocomplete="off"
           enterkeyhint="next"
           aria-describedby="setup-desc-hint"
           autofocus
@@ -157,6 +163,7 @@
           name="name"
           required
           pattern="[a-z0-9][a-z0-9_\-]*"
+          autocomplete="off"
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
@@ -185,6 +192,7 @@
           name="mac"
           required
           pattern="([0-9A-Fa-f]{2}([:\-][0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
+          autocomplete="off"
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
@@ -225,7 +233,7 @@
       </div>
       <div class="field">
         <label for="hk-code">8-digit HomeKit setup code <span aria-hidden="true">*</span></label>
-        <span id="hk-code-hint" class="hint">Printed on the back of the lock or manual (for example 123-45-678). Unpair from any BR400 bridge first.</span>
+        <span id="hk-code-hint" class="hint">Printed on the accessory or manual (for example 123-45-678). Unpair from any other HomeKit hub first.</span>
         <input
           type="text"
           id="hk-code"
@@ -234,6 +242,7 @@
           inputmode="numeric"
           placeholder="123-45-678"
           pattern="\d{3}-?\d{2}-?\d{3}"
+          autocomplete="off"
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
@@ -249,13 +258,14 @@
       </div>
 
       <div class="field">
-        <label for="hk-desc">Door label</label>
-        <span id="hk-desc-hint" class="hint">Shown on the card title, such as Front door deadbolt</span>
+        <label for="hk-desc">Accessory label</label>
+        <span id="hk-desc-hint" class="hint">Shown on the card title, such as Front door deadbolt or Desk lamp</span>
         <input
           type="text"
           id="hk-desc"
           name="description"
           maxlength="120"
+          autocomplete="off"
           enterkeyhint="next"
           aria-describedby="hk-desc-hint"
         >
@@ -270,6 +280,7 @@
           name="name"
           required
           pattern="[a-z0-9][a-z0-9_\-]*"
+          autocomplete="off"
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
@@ -292,6 +303,7 @@
           name="mac"
           required
           pattern="([0-9A-Fa-f]{2}([:\-][0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
+          autocomplete="off"
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
@@ -306,7 +318,7 @@
 
       <div id="hk-pairings-wrap" hidden>
         <fieldset>
-          <legend>Paired HomeKit locks</legend>
+          <legend>Paired HomeKit accessories</legend>
           <ul id="hk-pairings-list" class="custom-drv-list"></ul>
         </fieldset>
       </div>
@@ -342,6 +354,7 @@
               id="studio-mac"
               name="mac"
               pattern="([0-9A-Fa-f]{2}([:\-][0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
+              autocomplete="off"
               autocorrect="off"
               autocapitalize="none"
               spellcheck="false"
@@ -365,6 +378,7 @@
               type="text"
               id="studio-notify-uuid"
               name="notify_uuid"
+              autocomplete="off"
               autocorrect="off"
               autocapitalize="none"
               spellcheck="false"
@@ -413,6 +427,7 @@
               type="text"
               id="studio-test-hex"
               name="test_hex"
+              autocomplete="off"
               autocorrect="off"
               autocapitalize="none"
               spellcheck="false"
@@ -451,7 +466,7 @@
 
         <div class="field">
           <label for="studio-driver-name">Display name <span aria-hidden="true">*</span></label>
-          <input type="text" id="studio-driver-name" name="driver_name" required maxlength="80" data-error="studio-dname-error">
+          <input type="text" id="studio-driver-name" name="driver_name" required maxlength="80" autocomplete="off" data-error="studio-dname-error">
           <div id="studio-dname-error" class="error-msg">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" role="img" aria-label="Error"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
             <span>Enter a display name for this hardware profile.</span>
@@ -499,25 +514,25 @@
         <div class="slider-grid" style="margin-block-end: 0.5rem;">
           <div class="field" style="margin-block-end: 0;">
             <label for="slider-cmd-name">Slider command</label>
-            <input type="text" id="slider-cmd-name" placeholder="brightness" pattern="[a-z0-9][a-z0-9_\-]*" autocorrect="off" autocapitalize="none" spellcheck="false">
+            <input type="text" id="slider-cmd-name" name="slider_command" placeholder="brightness" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
           </div>
           <div class="field" style="margin-block-end: 0;">
             <label for="slider-prefix-hex">Prefix hex</label>
-            <input type="text" id="slider-prefix-hex" placeholder="7e0001" autocorrect="off" autocapitalize="none" spellcheck="false">
+            <input type="text" id="slider-prefix-hex" name="slider_prefix_hex" placeholder="7e0001" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
           </div>
           <div class="field" style="margin-block-end: 0;">
             <label for="slider-suffix-hex">Suffix hex</label>
-            <input type="text" id="slider-suffix-hex" placeholder="00000000ef" autocorrect="off" autocapitalize="none" spellcheck="false">
+            <input type="text" id="slider-suffix-hex" name="slider_suffix_hex" placeholder="00000000ef" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
           </div>
         </div>
         <div class="slider-grid">
           <div class="field" style="margin-block-end: 0;">
             <label for="slider-min">Min value</label>
-            <input type="number" id="slider-min" value="0" min="0" max="254">
+            <input type="number" id="slider-min" name="slider_min" value="0" min="0" max="254">
           </div>
           <div class="field" style="margin-block-end: 0;">
             <label for="slider-max">Max value</label>
-            <input type="number" id="slider-max" value="100" min="1" max="255">
+            <input type="number" id="slider-max" name="slider_max" value="100" min="1" max="255">
           </div>
         </div>
       </fieldset>
@@ -658,8 +673,8 @@
     <form method="dialog" id="remove-form" aria-labelledby="remove-dialog-title">
       <div id="remove-unpair-wrap" class="field" style="margin-block-start: 0.75rem;" hidden>
         <label class="checkbox-row">
-          <input type="checkbox" id="remove-unpair-hk" checked>
-          <span>Also unpair lock and delete stored HomeKit key</span>
+          <input type="checkbox" id="remove-unpair-hk" name="unpair_homekit" checked>
+          <span>Also unpair accessory and delete stored HomeKit key</span>
         </label>
       </div>
       <div class="dialog-actions">
@@ -679,12 +694,12 @@
     <form id="scene-form" action="/scenes" method="POST" aria-labelledby="scene-dialog-title" style="margin-block-start: 1rem;">
       <div class="field">
         <label for="scene-label">Scene label <span aria-hidden="true">*</span></label>
-        <input type="text" id="scene-label" name="label" required maxlength="80" placeholder="Goodnight" autofocus>
+        <input type="text" id="scene-label" name="label" required maxlength="80" placeholder="Goodnight" autocomplete="off" autofocus>
       </div>
       <div class="field">
         <label for="scene-name">Scene slug <span aria-hidden="true">*</span></label>
         <span class="hint">Lowercase letters, numbers, underscores, or hyphens</span>
-        <input type="text" id="scene-name" name="name" required pattern="[a-z0-9][a-z0-9_\-]*" placeholder="goodnight" autocorrect="off" autocapitalize="none" spellcheck="false">
+        <input type="text" id="scene-name" name="name" required pattern="[a-z0-9][a-z0-9_\-]*" placeholder="goodnight" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
       </div>
       <div class="field">
         <span class="group-label">Steps <span aria-hidden="true">*</span></span>
@@ -709,7 +724,7 @@
     <form id="schedule-form" action="/schedules" method="POST" aria-labelledby="schedule-dialog-title" style="margin-block-start: 1rem;">
       <div class="field">
         <label for="sched-label">Label <span aria-hidden="true">*</span></label>
-        <input type="text" id="sched-label" name="label" required maxlength="80" placeholder="Open bedroom shades" autofocus>
+        <input type="text" id="sched-label" name="label" required maxlength="80" placeholder="Open bedroom shades" autocomplete="off" autofocus>
       </div>
       <div class="field">
         <label for="sched-time">Time (24-hour local) <span aria-hidden="true">*</span></label>
@@ -726,13 +741,13 @@
       <fieldset>
         <legend>Repeat days</legend>
         <div class="cmd-buttons" id="sched-days-group">
-          <label class="checkbox-row"><input type="checkbox" value="mon" checked><span>Mon</span></label>
-          <label class="checkbox-row"><input type="checkbox" value="tue" checked><span>Tue</span></label>
-          <label class="checkbox-row"><input type="checkbox" value="wed" checked><span>Wed</span></label>
-          <label class="checkbox-row"><input type="checkbox" value="thu" checked><span>Thu</span></label>
-          <label class="checkbox-row"><input type="checkbox" value="fri" checked><span>Fri</span></label>
-          <label class="checkbox-row"><input type="checkbox" value="sat" checked><span>Sat</span></label>
-          <label class="checkbox-row"><input type="checkbox" value="sun" checked><span>Sun</span></label>
+          <label class="checkbox-row"><input type="checkbox" name="days" value="mon" checked><span>Mon</span></label>
+          <label class="checkbox-row"><input type="checkbox" name="days" value="tue" checked><span>Tue</span></label>
+          <label class="checkbox-row"><input type="checkbox" name="days" value="wed" checked><span>Wed</span></label>
+          <label class="checkbox-row"><input type="checkbox" name="days" value="thu" checked><span>Thu</span></label>
+          <label class="checkbox-row"><input type="checkbox" name="days" value="fri" checked><span>Fri</span></label>
+          <label class="checkbox-row"><input type="checkbox" name="days" value="sat" checked><span>Sat</span></label>
+          <label class="checkbox-row"><input type="checkbox" name="days" value="sun" checked><span>Sun</span></label>
         </div>
       </fieldset>
       <div id="schedule-dialog-alert" class="dialog-alert" role="alert" hidden></div>
@@ -749,7 +764,7 @@
       <h2 id="backup-dialog-title">Backup and restore</h2>
       <button type="button" class="compact" data-close-dialog="backup-dialog" aria-label="Close backup dialog">Close</button>
     </div>
-    <p class="section-sub">Export or restore saved devices, custom YAML profiles, Shortcut links, scenes, and schedules. Server API keys and HomeKit lock pairing keys stay on this host.</p>
+    <p class="section-sub">Export or restore saved devices, custom YAML profiles, Shortcut links, scenes, and schedules. Server API keys and HomeKit pairing keys stay on this host.</p>
 
     <fieldset style="margin-block-start: 1rem;">
       <legend>Export backup</legend>

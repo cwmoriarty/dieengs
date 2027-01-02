@@ -8,6 +8,7 @@ import {
   hub,
   openModal,
   plural,
+  sampleParamsForCommand,
   sentenceCase,
   setDialogAlert,
   showBanner,
@@ -502,12 +503,12 @@ const performRemoveDevice = async (deviceName, unpairMac = "") => {
     await apiFetch(`/devices/${encodeURIComponent(deviceName)}`, { method: "DELETE" });
     if (unpairWarning) {
       showBanner(
-        `Removed ${deviceName}, but HomeKit unpair failed (${unpairWarning}). Unpair it from Pair HomeKit lock.`,
+        `Removed ${deviceName}, but HomeKit unpair failed (${unpairWarning}). Unpair it from HomeKit BLE.`,
         "error"
       );
     } else if (unpairMac && !remoteUnpaired) {
       showBanner(
-        `Removed ${deviceName} and deleted local HomeKit key (lock was unreachable over BLE; factory-reset lock if re-pairing).`,
+        `Removed ${deviceName} and deleted local HomeKit key (accessory was unreachable over BLE; factory-reset it if re-pairing).`,
         "ok"
       );
     } else {
@@ -551,21 +552,6 @@ const makeSnippetBlock = (idPrefix, title, codeText) => {
       el("code", { textContent: codeText }),
     ]),
   ]);
-};
-
-const sampleParamsForCommand = (cmdDesc) => {
-  if (!cmdDesc || !cmdDesc.params) return null;
-  const keys = Object.keys(cmdDesc.params);
-  if (keys.length === 0) return null;
-  const out = {};
-  for (const [k, spec] of Object.entries(cmdDesc.params)) {
-    if (spec.default !== null && spec.default !== undefined) out[k] = spec.default;
-    else if (spec.choices && spec.choices.length) out[k] = spec.choices[0];
-    else if (spec.type === "int" || spec.type === "float") out[k] = spec.min !== null ? spec.min : 50;
-    else if (spec.type === "bool") out[k] = true;
-    else out[k] = "01";
-  }
-  return out;
 };
 
 const renderIntegrationSnippets = () => {

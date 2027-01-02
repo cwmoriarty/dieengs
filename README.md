@@ -4,7 +4,7 @@ DieEngs is a small two-way Bluetooth to Wi-Fi (HTTP and MQTT) bridge. It replace
 
 It runs in Docker, a Proxmox VE LXC container, or directly on an OPNsense / FreeBSD host with a USB Bluetooth dongle.
 
-Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.11+ service. You can send GATT writes to SwitchBot devices, SOMA shades, Schlage Sense locks, desks, LED strips, and custom BLE hardware from one bridge.
+Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-way tools like Home Assistant or ESP32 `OpenMQTTGateway` ask for a full smart-home stack or extra hardware. DieEngs runs in one Python 3.11+ service with 21 built-in drivers, 10 passive BLE sensor decoders, universal HomeKit BLE (locks, lights, plugs, blinds, thermostats, sensors), Bluetooth SIG GATT support, and a live GATT Studio.
 
 | Platform | Install method | Jump to |
 | :--- | :--- | :--- |
@@ -17,8 +17,12 @@ Read-only gateways like `theengs/gateway` decode passive sensor broadcasts. Two-
 
 ## How it works
 
-- **Browser setup and GATT Studio (`GET /`):** Open `http://<SERVER_IP>:8000` to scan nearby devices, add recognized hardware in one click, or build custom YAML profiles live.
-- **Auto-fingerprinting (`core/fingerprints.py`):** Identifies over 50 BLE brands and models from advertised names, service UUIDs, manufacturer IDs, and SwitchBot `fd3d` service data.
+- **Browser setup and GATT Studio (`GET /`):** Open `http://<SERVER_IP>:8000` to scan nearby devices, monitor passive sensors, pair HomeKit BLE accessories, inspect and read live GATT characteristics (`POST /explore/{mac}/read`), or build custom YAML profiles live.
+- **Broad device coverage (21 drivers + 10 passive sensor protocols):**
+  - **Passive sensors (`core/sensors.py` + `passive_ble_sensor`):** Govee (`H5075`/`H5074`/`H510x`/`H5179`), Shelly BLU / BTHome v2, SwitchBot Meter/Contact/Motion, Inkbird, ThermoPro, Qingping, Xiaomi MiBeacon (unencrypted), RuuviTag (`v3`/`v5`), ATC1441/PVVX, and Bluetooth SIG Battery — all published to MQTT with Home Assistant auto-discovery.
+  - **Universal HomeKit BLE (`core/homekit_ble.py`):** Pair once with the 8-digit setup code to control Schlage Sense and Level locks, Eve plugs/lights/blinds/thermostats/sensors, Nanoleaf, and VOCOlinc accessories locally over HAP-BLE.
+  - **Actuators and Bluetooth SIG GATT:** SwitchBot Bot/Curtain/Blind Tilt, SOMA, AM43, LINAK IDÅSEN and Jiecang standing desks, Govee/ELK-BLEDOM/MagicHome/Lotus Lantern/LEDnetWF LEDs, and standard Bluetooth SIG Find-Me (`0x1802`) and Automation IO (`0x1815`) devices.
+- **Auto-fingerprinting (`core/fingerprints.py`):** Identifies over 65 BLE brands and models from advertised names, service UUIDs, manufacturer IDs, Apple HAP-BLE category IDs, and passive sensor payloads.
 - **Serialized BlueZ queue (`core/ble_manager.py`):** One `asyncio.PriorityQueue` runs all BLE connects, writes, and scans in sequence. Writes get priority `0` and scans get priority `1`. When a write arrives during a scan, DieEngs stops the scan before it opens the GATT connection.
 - **Unprivileged LXC auto-detection:** On Proxmox LXC, DieEngs detects `/run/host-dbus/system_bus_socket` and reads `/proc/self/uid_map` to set `BLEAK_DBUS_AUTH_UID` automatically.
 - **Tier 1 — Raw GATT writes (`POST /raw`):** Send any MAC address, characteristic UUID, and hex payload over HTTP or MQTT without editing config files.
@@ -115,13 +119,13 @@ fetch -o - https://raw.githubusercontent.com/cwmoriarty/dieengs/main/opnsense/in
   DIEENGS_PORT=8000 DIEENGS_BLE_ADAPTER="usb:0" sh
 ```
 
-What `os-dieengs` and [opnsense/install.sh](opnsense/install.sh) set up:
+What `os-dieengs` and [opnsense/install.sh](opnsense/install.sh) (which delegates to the signed `os-dieengs` repo by default) set up:
 
-1. Extracts any missing FreeBSD binary packages (`pydantic_core`) into an isolated venv at `/usr/local/dieengs/.venv` without changing OPNsense's `pkg` database or repos.
+1. Extracts any missing FreeBSD binary packages (`pydantic_core`, `pyyaml`, `cryptography`, `orjson`, `zeroconf`) into an isolated venv at `/usr/local/dieengs/.venv` and installs pinned pure-Python wheels from [opnsense/requirements-lock.txt](opnsense/requirements-lock.txt) without changing OPNsense's `pkg` database.
 2. Reads your OPNsense LAN IP from `/conf/config.xml` and binds only to LAN (never WAN). Runs as unprivileged user `dieengs` with USB access limited to Bluetooth HCI dongles.
 3. Writes config to `/usr/local/etc/dieengs/dieengs.env` (`root:dieengs 0640`) and runtime data (`devices.yaml`, `homekit_pairings.json`, `custom_drivers/`) to `/usr/local/etc/dieengs/data/` (`dieengs:dieengs 0700`).
-4. Installs `/usr/local/etc/rc.d/dieengs`, OPNsense boot hooks in `/usr/local/etc/rc.syshook.d/`, a `devd` USB hot-plug rule, `configctl dieengs status|restart`, and a **Services > DieEngs BLE Bridge** page in the OPNsense Web GUI.
-5. Starts the service and prints your LAN dashboard URL, terminal QR code, and `curl` scan command.
+4. Installs `/usr/local/etc/rc.d/dieengs`, OPNsense boot hooks in `/usr/local/etc/rc.syshook.d/`, a `devd` USB hot-plug rule, `newsyslog` log rotation, `configctl dieengs status|restart`, and a **Services > DieEngs BLE Bridge** page in the OPNsense Web GUI.
+5. Starts the service and prints your LAN dashboard URL.
 
 ### 3. Check and manage the service
 
@@ -133,15 +137,15 @@ service dieengs status        # or: configctl dieengs status
 
 - **Firewall access:** DieEngs binds only to your LAN IP. If your LAN rules block traffic to `This Firewall`, add a LAN pass rule for TCP `8000` to `LAN address`.
 - **Multiple USB dongles and MQTT:** Edit port, USB adapter (`usb:VID:PID`), and MQTT settings under **Services > DieEngs BLE Bridge** in OPNsense, or edit `/usr/local/etc/dieengs/dieengs.env` and run `service dieengs restart`. Settings in the OPNsense page save to `config.xml`.
-- **HomeKit BLE on OPNsense:** If FreeBSD's `orjson` package is available, the installer enables `aiohomekit` over the Bumble Bleak shim. Schlage Sense locks then work on OPNsense too.
+- **HomeKit BLE on OPNsense:** If FreeBSD's `orjson` package is available, the installer enables `aiohomekit` over the Bumble Bleak shim. HomeKit BLE locks, lights, plugs, blinds, and sensors then work on OPNsense too.
 
 ### 4. Update or uninstall
 
 Both commands preserve your config in `/usr/local/etc/dieengs/`:
 
 ```sh
-sh /usr/local/dieengs/opnsense/install.sh --update
-sh /usr/local/dieengs/opnsense/install.sh --uninstall
+pkg upgrade -y -r dieengs os-dieengs   # or: sh /usr/local/dieengs/opnsense/install.sh --update
+pkg delete -y os-dieengs               # or: sh /usr/local/dieengs/opnsense/install.sh --uninstall
 ```
 
 ---
@@ -240,18 +244,18 @@ curl -X POST http://localhost:8000/devices/desk_led_strip/brightness \
 - **JSON command:** Publish `{"command":"brightness","params":{"brightness":75}}` to `dieengs/desk_led_strip/set`.
 - **Availability:** DieEngs publishes `online` and `offline` (LWT) on `dieengs/status`.
 
-### 7. Pair a Schlage Sense or HomeKit BLE lock (`POST /homekit/pair`)
+### 7. Pair a HomeKit BLE accessory (`POST /homekit/pair`)
 
-DieEngs replaces the Schlage Sense Wi-Fi Adapter (BR400) locally using Apple HAP-BLE. Unpair the lock from any BR400 bridge or HomeKit hub first, then pair it once with its 8-digit HomeKit setup code:
+DieEngs replaces vendor Wi-Fi bridges locally using Apple HAP-BLE. Unpair the accessory from any existing bridge or HomeKit hub first, then pair it once with its 8-digit HomeKit setup code (set `driver` to `homekit_ble_lock` for deadbolts or `homekit_ble_accessory` for lights, plugs, blinds, thermostats, and sensors):
 
 ```bash
 curl -X POST http://localhost:8000/homekit/pair \
   -H "Authorization: Bearer $DIEENGS_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"mac": "AA:BB:CC:DD:EE:FF", "setup_code": "123-45-678", "name": "front_door", "description": "Front door deadbolt"}'
+  -d '{"mac": "AA:BB:CC:DD:EE:FF", "setup_code": "123-45-678", "name": "front_door", "driver": "homekit_ble_lock", "description": "Front door deadbolt"}'
 ```
 
-DieEngs stores pairing keys in `homekit_pairings.json` with `0600` permissions. Control the lock over HTTP (`POST /devices/front_door/lock`, `POST /devices/front_door/unlock`, `GET /devices/front_door/status`), Apple Shortcuts, or Home Assistant MQTT Discovery (`lock` entity).
+DieEngs stores pairing keys in `homekit_pairings.json` with `0600` permissions. Control paired accessories over HTTP (`POST /devices/{name}/{command}`, `GET /devices/{name}/status`, `GET /homekit/pairings/{mac}/capabilities`), Apple Shortcuts, or Home Assistant MQTT Discovery (`lock`, `light`, `switch`, `cover`, or `climate`).
 
 ---
 

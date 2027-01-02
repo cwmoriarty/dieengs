@@ -1,6 +1,9 @@
 import {
   apiFetch,
   copyText,
+  el,
+  formatApiError,
+  getToken,
   hub,
   openModal,
   plural,
@@ -56,42 +59,58 @@ const refreshWebhooks = async () => {
   state.webhooks = whData.webhooks || {};
 };
 
-// --- Theme Switcher (modern-web-guidance: dark-mode-toggle) ---
+// --- Theme Toggle (modern-web-guidance: dark-mode-toggle, two-state override vs system) ---
 const THEME_KEY = "dieengs-color-scheme";
-const applyThemeChoice = (choice, { persist = false } = {}) => {
-  const meta = document.querySelector('meta[name="color-scheme"]');
-  const clean = choice === "light" || choice === "dark" ? choice : "auto";
-  if (meta) {
-    meta.content = clean === "auto" ? "light dark" : clean;
-  }
-  if (persist) {
-    try {
-      if (clean === "auto") localStorage.removeItem(THEME_KEY);
-      else localStorage.setItem(THEME_KEY, clean);
-    } catch {
-      // Ignore storage errors in private browsing
-    }
-  }
-  for (const btn of document.querySelectorAll("[data-theme-opt]")) {
-    btn.setAttribute("aria-pressed", btn.dataset.themeOpt === clean ? "true" : "false");
+const systemPrefersDark = () =>
+  typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+
+const getStoredTheme = () => {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    return saved === "light" || saved === "dark" ? saved : null;
+  } catch {
+    return null;
   }
 };
 
-const initThemeSwitcher = () => {
-  let initial = "auto";
-  try {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === "light" || saved === "dark") initial = saved;
-  } catch {
-    initial = "auto";
+const getEffectiveTheme = () => getStoredTheme() || (systemPrefersDark() ? "dark" : "light");
+
+const syncThemeUi = (stored = getStoredTheme()) => {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) {
+    meta.content = stored || "light dark";
   }
-  applyThemeChoice(initial);
-  for (const btn of document.querySelectorAll("[data-theme-opt]")) {
-    btn.addEventListener("click", () => applyThemeChoice(btn.dataset.themeOpt, { persist: true }));
+  const effective = stored || (systemPrefersDark() ? "dark" : "light");
+  const nextLabel = effective === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  const btn = document.getElementById("btn-theme-toggle");
+  if (btn) {
+    btn.title = nextLabel;
+    btn.setAttribute("aria-label", nextLabel);
+  }
+};
+
+const toggleTheme = () => {
+  const target = getEffectiveTheme() === "dark" ? "light" : "dark";
+  const matchesSystem = target === (systemPrefersDark() ? "dark" : "light");
+  try {
+    if (matchesSystem) localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, target);
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+  syncThemeUi(matchesSystem ? null : target);
+};
+
+const initThemeSwitcher = () => {
+  syncThemeUi();
+  const btn = document.getElementById("btn-theme-toggle");
+  if (btn) btn.addEventListener("click", toggleTheme);
+  if (typeof window.matchMedia === "function") {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => syncThemeUi());
   }
   window.addEventListener("storage", (ev) => {
     if (ev.key === THEME_KEY) {
-      applyThemeChoice(ev.newValue || "auto");
+      syncThemeUi(ev.newValue === "light" || ev.newValue === "dark" ? ev.newValue : null);
     }
   });
 };
@@ -224,7 +243,7 @@ const loadDiagnostics = async () => {
     const stats = data.ble_stats || {};
     const env = data.ble_environment || {};
     grid.replaceChildren(
-      el("div", { className: "diag-stat" }, [el("span", { textContent: "Version" }), el("span", { textContent: `v${data.version || "0.1.5"}` })]),
+      el("div", { className: "diag-stat" }, [el("span", { textContent: "Version" }), el("span", { textContent: `v${data.version || "0.2.1"}` })]),
       el("div", { className: "diag-stat" }, [el("span", { textContent: "Backend" }), el("span", { textContent: `${env.backend || "bleak"} (${env.platform || "unknown"})` })]),
       el("div", { className: "diag-stat" }, [el("span", { textContent: "Warm hits / Cold" }), el("span", { textContent: `${stats.warm_hits || 0} / ${stats.cold_connects || 0}` })]),
       el("div", { className: "diag-stat" }, [el("span", { textContent: "Uptime" }), el("span", { textContent: `${Math.round(stats.uptime_s || 0)} s` })])
@@ -351,4 +370,5 @@ const loadCoreData = async () => {
   }
 };
 
+hub.loadCoreData = loadCoreData;
 void loadCoreData();
